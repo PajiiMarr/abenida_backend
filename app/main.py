@@ -4,8 +4,6 @@ Flood Susceptibility API Server
 FastAPI backend serving the run_suite.py model suite (m1-m5 per event / overall).
 """
 
-
-
 from datetime import date as date_cls
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple
@@ -39,9 +37,7 @@ import secrets
 import subprocess
 import sys
 import threading
-
-
-
+import asyncio
 
 import geopandas as gpd
 import numpy as np
@@ -49,7 +45,7 @@ import pandas as pd
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 # External Integrations
@@ -139,6 +135,33 @@ except Exception as e:
 
 # Event keys follow the built-in convention: oct_2022, jan_2023, ...
 MONTH_ABBR = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def _event_sort_key(event_name: str):
+    """
+    Chronological sort key for event ids like 'oct_2022', 'jan_2023'.
+    - 'overall' is pinned first.
+    - Known month_year keys are sorted by (year, month).
+    - Anything unrecognised goes last, alphabetically (won't break the API).
+    """
+    if event_name == "overall":
+        return (0, 0, 0, "")
+
+    parts = event_name.rsplit("_", 1)
+    if len(parts) == 2:
+        month_abbr, year_str = parts
+        try:
+            year = int(year_str)
+            try:
+                month = MONTH_ABBR.index(month_abbr.lower()) + 1
+            except ValueError:
+                month = 0
+            return (1, year, month, "")
+        except ValueError:
+            pass
+
+    # Unrecognised key: keep it deterministic and after real events
+    return (2, 0, 0, event_name)
 
 
 def upload_to_azure(file_bytes: bytes, blob_name: str):
@@ -259,6 +282,15 @@ def classify_risk(p: float, event: str = "overall", model: str = DEFAULT_MODEL) 
     idx = int(np.digitize(p, _load_breaks(event, model), right=False))
     return RISK_LEVELS[idx]
 
+def _risk_payload(p: float, event: str = "overall", model: str = DEFAULT_MODEL) -> dict:
+    r = classify_risk(p, event, model)
+    return {
+        "probability": float(p),
+        "risk_class": r["label"],
+        "risk_index": r["index"],
+        "color": r["color"],
+    }
+
 def _risk_mapping(event: str = "overall", model: str = DEFAULT_MODEL) -> List[dict]:
     b = _load_breaks(event, model)
     lowers = [0.0] + b
@@ -268,14 +300,7 @@ def _risk_mapping(event: str = "overall", model: str = DEFAULT_MODEL) -> List[di
         for r, lo, hi in zip(RISK_LEVELS, lowers, uppers)
     ]
 
-def _risk_payload(p: float, event: str = "overall", model: str = DEFAULT_MODEL) -> dict:
-    r = classify_risk(p, event, model)
-    return {
-        "probability": float(p),
-        "risk_class": r["label"],
-        "risk_index": r["index"],
-        "color": r["color"],
-    }
+
 
 # ---------- Flood-able terrain gating ----------
 def _domain_check(raw: Dict[str, float]) -> Tuple[Optional[str], Optional[str]]:
@@ -379,6 +404,7 @@ def _build_susceptibility(model: str, event: str) -> Tuple[np.ndarray, List[floa
 # ---------- Retraining on new events ----------
 _RETRAIN_LOCK = threading.Lock()          # one retrain at a time (GWR/SVM are heavy)
 _RETRAIN_STATUS: Dict[str, str] = {}
+_RETRAIN_LOGS: Dict[str, List[str]] = {}
 
 def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_ndfi_path: str, event_name: str):
     """
@@ -388,38 +414,53 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_
     """
     with _RETRAIN_LOCK:
         _RETRAIN_STATUS[event_name] = "running"
+        _RETRAIN_LOGS[event_name] = ["[System] Starting retraining pipeline..."]
         logger.info(f"Starting retraining for event: {event_name}")
 
-        env = {**os.environ, "DYNAMIC_EVENT_NAME": event_name, "SUITE_NEW_EVENT": event_name}
+        env = {**os.environ, "DYNAMIC_EVENT_NAME": event_name, "SUITE_NEW_EVENT": event_name, "PYTHONUNBUFFERED": "1"}
+        
         steps = [
-            ["register_sar_to_dem.py", "--event", event_name,
-             "--flood", new_flood_map_path,
-             "--diff", new_diff_db_path,
-             "--ndfi", new_ndfi_path],
-            ["-m", "app.preprocessing.pipeline", "--standardize"],
-            ["run_suite.py"],
+            (1, ["register_sar_to_dem.py", "--event", event_name, "--flood", new_flood_map_path, "--diff", new_diff_db_path, "--ndfi", new_ndfi_path]),
+            (2, ["-m", "app.preprocessing.pipeline", "--standardize"]),
+            (3, ["-m", "app.training.run_suite"]),
         ]
+        
         try:
-            for step in steps:
-                result = subprocess.run(
-                    [sys.executable, *step], capture_output=True, text=True, env=env
+            for step_num, step_cmd in steps:
+                _RETRAIN_LOGS[event_name].append(f"\n--- Running Step {step_num}/3: {step_cmd[0]} ---")
+                
+                process = subprocess.Popen(
+                    [sys.executable, *step_cmd],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    env=env,
+                    bufsize=1
                 )
-                if result.returncode != 0:
-                    logger.error(f"Retraining step '{step[0]}' failed:\n{result.stderr[-3000:]}")
-                    _RETRAIN_STATUS[event_name] = f"failed: {step[0]}"
+
+                for line in process.stdout:
+                    _RETRAIN_LOGS[event_name].append(line.rstrip())
+
+                process.wait()
+                if process.returncode != 0:
+                    _RETRAIN_STATUS[event_name] = f"Failed at {step_cmd[0]}"
+                    _RETRAIN_LOGS[event_name].append(f"\n[Error] Step failed with exit code {process.returncode}")
                     return
 
-            # Keep the event in future runs (config.AVAILABLE_EVENTS) only once it trained OK
+            _RETRAIN_LOGS[event_name].append("\n[System] Regenerating rasters...")
+            _RETRAIN_STATUS[event_name] = "Regenerating rasters..."
             register_dynamic_event(event_name)
 
             for ev in (event_name, "overall"):
                 _build_susceptibility(DEFAULT_MODEL, ev)
 
             _RETRAIN_STATUS[event_name] = "done"
+            _RETRAIN_LOGS[event_name].append("\n[System] Retraining complete!")
             logger.info(f"Retraining completed for {event_name}")
         except Exception as e:
             logger.error(f"Error during retraining: {e}")
-            _RETRAIN_STATUS[event_name] = f"failed: {e}"
+            _RETRAIN_STATUS[event_name] = f"Failed: {str(e)}"
+            _RETRAIN_LOGS[event_name].append(f"\n[Error] {str(e)}")
 
 
 @app.get("/")
@@ -518,7 +559,8 @@ async def list_event_models():
             "metrics": metrics,
         })
 
-    out.sort(key=lambda x: (x["event"] != "overall", x["event"]))
+    # Chronological order (year, then month); 'overall' stays first.
+    out.sort(key=lambda x: _event_sort_key(x["event"]))
     return {"events": out}
 
 @app.get("/api/events/retrain/{event}")
@@ -528,6 +570,31 @@ async def retrain_status(event: str):
     except ValueError as e:
         raise HTTPException(422, str(e))
     return {"event": event, "status": _RETRAIN_STATUS.get(event, "unknown")}
+
+@app.get("/api/events/logs/{event}")
+async def stream_retrain_logs(event: str):
+    try:
+        safe_event(event)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+    async def log_generator():
+        last_idx = 0
+        while True:
+            if event in _RETRAIN_LOGS:
+                current_logs = _RETRAIN_LOGS[event]
+                if last_idx < len(current_logs):
+                    for log_line in current_logs[last_idx:]:
+                        yield f"data: {json.dumps({'log': log_line})}\n\n"
+                    last_idx = len(current_logs)
+            
+            status = _RETRAIN_STATUS.get(event, "unknown")
+            if status == "done" or status.startswith("Failed"):
+                yield f"data: {json.dumps({'status': status})}\n\n"
+                break
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(log_generator(), media_type="text/event-stream")
 
 @app.get("/api/metrics")
 async def get_metrics():
@@ -657,6 +724,7 @@ async def upload_flood_event(
         local_ndfi.write_bytes(ndfi_bytes)
 
         _RETRAIN_STATUS[safe_event_name] = "queued"
+        _RETRAIN_LOGS[safe_event_name] = []
         background_tasks.add_task(
             run_retraining_pipeline,
             str(local_flood_map),
@@ -685,12 +753,16 @@ async def predict_point(req: PredictPointRequest):
     model = _load(req.event, model_id)
     names = suite_features()
 
+
+    # convert lat, lang to a grid cell
     try:
         row, col = pixel_at(req.lat, req.lng)
     except Exception as e:
         raise HTTPException(422, f"Point is outside the model grid: {e}")
     coords = np.array([[row, col]], dtype=np.float64)
 
+
+    # get the sample terrain values from the aligned rasters
     if req.features is not None:
         missing = [k for k in names if k not in req.features]
         if missing:
@@ -721,6 +793,8 @@ async def predict_point(req: PredictPointRequest):
         except Exception as e:
             raise HTTPException(422, f"Could not build feature vector at point: {e}")
 
+
+    # predict the probability
     try:
         proba = float(predict_proba(model, coords, x)[0])
     except Exception as e:
@@ -739,6 +813,7 @@ async def predict_point(req: PredictPointRequest):
         "model": model_id,
         "event": req.event,
         "in_domain": True,
+        # classify the risk with quantile breaks
         **_risk_payload(proba, req.event, model_id),
     }
 

@@ -1,0 +1,132 @@
+{
+  "dropped": [
+    "river_proximity",
+    "twi_hand",
+    "hand_dem_ratio",
+    "flow_dist_ratio"
+  ],
+  "kept": [
+    "dem",
+    "slope",
+    "aspect",
+    "twi",
+    "hand",
+    "flow_accumulation",
+    "distance_to_river",
+    "chirps",
+    "gpm",
+    "population_density",
+    "wetness_index",
+    "flood_concentration",
+    "twi_hand_ratio",
+    "northness",
+    "eastness",
+    "relative_elevation",
+    "slope_aspect",
+    "floodplain_index",
+    "rainfall_intensity",
+    "rainfall_ratio",
+    "rainfall_wetness",
+    "rainfall_flow",
+    "hand_squared",
+    "dem_river_ratio"
+  ],
+  "results": [
+    {
+      "category": "overall",
+      "baseline": {
+        "n": 8609,
+        "auc": 0.7710602558446095,
+        "f1": 0.6397132616487455,
+        "kappa": 0.3944949981588066,
+        "accuracy": 0.7080961784179347,
+        "morans_i": 0.46421278752740225,
+        "morans_p": 0.001
+      },
+      "reduced": {
+        "n": 8609,
+        "auc": 0.7796165900583252,
+        "f1": 0.6427018408464995,
+        "kappa": 0.40383758824473825,
+        "accuracy": 0.7136717388779185,
+        "morans_i": 0.4716350337965854,
+        "morans_p": 0.001
+      },
+      "delta_auc": 0.00855633421371571,
+      "delta_f1": 0.002988579197753971,
+      "delta_morans_i": 0.0074222462691831415
+    },
+    {
+      "category": "oct_2022",
+      "baseline": {
+        "n": 3143,
+        "auc": 0.8433396672759401,
+        "f1": 0.6832092638544252,
+        "kappa": 0.4882217394446735,
+        "accuracy": 0.7562838052815781,
+        "morans_i": 0.49388759750732053,
+        "morans_p": 0.001
+      },
+      "reduced": {
+        "n": 3143,
+        "auc": 0.8414966597163036,
+        "f1": 0.694824016563147,
+        "kappa": 0.5072952030862448,
+        "accuracy": 0.765510658606427,
+        "morans_i": 0.48870866961101384,
+        "morans_p": 0.001
+      },
+      "delta_auc": -0.0018430075596365114,
+      "delta_f1": 0.01161475270872181,
+      "delta_morans_i": -0.005178927896306695
+    },
+    {
+      "category": "jan_2023",
+      "baseline": {
+        "n": 2536,
+        "auc": 0.7938105536444138,
+        "f1": 0.6868209730751063,
+        "kappa": 0.46301867557841403,
+        "accuracy": 0.738564668769716,
+        "morans_i": 0.49784139898855245,
+        "morans_p": 0.001
+      },
+      "reduced": {
+        "n": 2536,
+        "auc": 0.8010886390168016,
+        "f1": 0.6922716627634661,
+        "kappa": 0.4694033529629813,
+        "accuracy": 0.7409305993690851,
+        "morans_i": 0.48415758614288207,
+        "morans_p": 0.001
+      },
+      "delta_auc": 0.0072780853723878325,
+      "delta_f1": 0.005450689688359822,
+      "delta_morans_i": -0.013683812845670384
+    },
+    {
+      "category": "jul_2024",
+      "baseline": {
+        "n": 2776,
+        "auc": 0.7798021298170206,
+        "f1": 0.6270022883295194,
+        "kappa": 0.45565910002724785,
+        "accuracy": 0.7651296829971181,
+        "morans_i": 0.48583798832365505,
+        "morans_p": 0.001
+      },
+      "reduced": {
+        "n": 2776,
+        "auc": 0.7847288908729886,
+        "f1": 0.6252900232018561,
+        "kappa": 0.456739289412315,
+        "accuracy": 0.7672910662824207,
+        "morans_i": 0.4921368486101495,
+        "morans_p": 0.001
+      },
+      "delta_auc": 0.00492676105596801,
+      "delta_f1": -0.001712265127663315,
+      "delta_morans_i": 0.0062988602864944565
+    }
+  ]
+}

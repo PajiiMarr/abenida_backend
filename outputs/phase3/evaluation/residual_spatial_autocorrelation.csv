@@ -1,0 +1,6 @@
+category,model,morans_i,morans_p
+oct_2022,m5_gwr_mars_svm_pipeline,0.5769240487924813,0.001
+jan_2023,m5_gwr_mars_svm_pipeline,0.5761241655635437,0.001
+overall,m5_gwr_mars_svm_pipeline,0.5833936712105583,0.001
+holdout_oct_2022,m5_gwr_mars_svm_pipeline,0.36647470889137845,0.001
+holdout_jan_2023,m5_gwr_mars_svm_pipeline,0.5359435140802463,0.001

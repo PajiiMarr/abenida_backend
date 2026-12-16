@@ -1,0 +1,12 @@
+{
+  "attr_used": "k_",
+  "bandwidths": {
+    "overall": 55,
+    "oct_2022": 51,
+    "jan_2023": 34,
+    "jul_2024": 65,
+    "holdout_oct_2022": 99,
+    "holdout_jan_2023": 110,
+    "holdout_jul_2024": 77
+  }
+}

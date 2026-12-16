@@ -1,0 +1,106 @@
+{
+  "duplicate_pairs": [
+    [
+      "hand",
+      "twi_hand",
+      0.9904246120359032
+    ],
+    [
+      "flood_concentration",
+      "river_proximity",
+      0.9970142185121443
+    ],
+    [
+      "flood_concentration",
+      "flow_dist_ratio",
+      0.9999487966233086
+    ],
+    [
+      "relative_elevation",
+      "hand_dem_ratio",
+      1.0
+    ],
+    [
+      "river_proximity",
+      "flow_dist_ratio",
+      0.9970839634576796
+    ]
+  ],
+  "top_correlated": [
+    {
+      "a": "relative_elevation",
+      "b": "hand_dem_ratio",
+      "r": 1.0
+    },
+    {
+      "a": "flood_concentration",
+      "b": "flow_dist_ratio",
+      "r": 0.9999487966233086
+    },
+    {
+      "a": "river_proximity",
+      "b": "flow_dist_ratio",
+      "r": 0.9970839634576796
+    },
+    {
+      "a": "flood_concentration",
+      "b": "river_proximity",
+      "r": 0.9970142185121443
+    },
+    {
+      "a": "hand",
+      "b": "twi_hand",
+      "r": 0.9904246120359032
+    },
+    {
+      "a": "chirps",
+      "b": "rainfall_ratio",
+      "r": 0.9829117452798949
+    },
+    {
+      "a": "chirps",
+      "b": "rainfall_intensity",
+      "r": 0.974354531676474
+    },
+    {
+      "a": "twi",
+      "b": "wetness_index",
+      "r": 0.9607022655217065
+    },
+    {
+      "a": "hand",
+      "b": "hand_squared",
+      "r": 0.9536396753492259
+    },
+    {
+      "a": "twi_hand",
+      "b": "hand_squared",
+      "r": 0.9472547300950627
+    },
+    {
+      "a": "flow_accumulation",
+      "b": "wetness_index",
+      "r": 0.9347193801643172
+    },
+    {
+      "a": "hand",
+      "b": "hand_dem_ratio",
+      "r": 0.9202764349088365
+    },
+    {
+      "a": "hand",
+      "b": "relative_elevation",
+      "r": 0.9202764349088365
+    },
+    {
+      "a": "rainfall_intensity",
+      "b": "rainfall_ratio",
+      "r": 0.9167043468605639
+    },
+    {
+      "a": "flood_concentration",
+      "b": "dem_river_ratio",
+      "r": 0.9068167563697805
+    }
+  ]
+}

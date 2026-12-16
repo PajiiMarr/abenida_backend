@@ -1,0 +1,30 @@
+{
+  "overall": {
+    "n_train": 35207,
+    "n_test": 8971,
+    "test_pts_with_train_neighbor_<1cell": 0.0,
+    "test_pts_with_train_neighbor_<5cells": 0.022628469512874817,
+    "median_nn_dist": 78.10249675906654
+  },
+  "oct_2022": {
+    "n_train": 12030,
+    "n_test": 3621,
+    "test_pts_with_train_neighbor_<1cell": 0.0,
+    "test_pts_with_train_neighbor_<5cells": 0.01739850869925435,
+    "median_nn_dist": 84.09518416651456
+  },
+  "jan_2023": {
+    "n_train": 11592,
+    "n_test": 2975,
+    "test_pts_with_train_neighbor_<1cell": 0.0,
+    "test_pts_with_train_neighbor_<5cells": 0.0010084033613445378,
+    "median_nn_dist": 101.78899744078434
+  },
+  "jul_2024": {
+    "n_train": 11446,
+    "n_test": 2514,
+    "test_pts_with_train_neighbor_<1cell": 0.0,
+    "test_pts_with_train_neighbor_<5cells": 0.018297533810660304,
+    "median_nn_dist": 85.98546383864326
+  }
+}

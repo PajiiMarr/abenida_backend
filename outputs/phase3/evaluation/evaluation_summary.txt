@@ -1,0 +1,6 @@
+        category                    model                             eval_basis    n  accuracy  precision  recall     f1  roc_auc  kappa    mae    mse   rmse      r2  morans_i  morans_p
+holdout_jan_2023 m5_gwr_mars_svm_pipeline           leave-one-event-out test set 3000    0.6863     0.7442  0.5754 0.6490   0.7650 0.3738 0.4820 0.3064 0.5535 -0.2256    0.5359    0.0010
+holdout_oct_2022 m5_gwr_mars_svm_pipeline           leave-one-event-out test set 3000    0.6123     0.5187  0.6492 0.5766   0.6497 0.2273 0.4878 0.3079 0.5548 -0.2759    0.3665    0.0010
+        jan_2023 m5_gwr_mars_svm_pipeline spatial hold-out test set (reproduced) 3000    0.6340     0.6528  0.6344 0.6435   0.6892 0.2676 0.4690 0.2610 0.5109 -0.0457    0.5761    0.0010
+        oct_2022 m5_gwr_mars_svm_pipeline spatial hold-out test set (reproduced) 2950    0.5688     0.4670  0.4436 0.4550   0.5848 0.0987 0.4337 0.2792 0.5284 -0.1579    0.5769    0.0010
+         overall m5_gwr_mars_svm_pipeline spatial hold-out test set (reproduced) 3000    0.6890     0.6628  0.6565 0.6596   0.7315 0.3733 0.4112 0.2122 0.4606  0.1455    0.5834    0.0010

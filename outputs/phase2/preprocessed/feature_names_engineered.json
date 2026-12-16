@@ -6,6 +6,7 @@
   "hand",
   "flow_accumulation",
   "distance_to_river",
+  "distance_to_shore",
   "chirps",
   "gpm",
   "population_density",
@@ -27,5 +28,9 @@
   "dem_river_ratio",
   "hand_dem_ratio",
   "flow_dist_ratio",
-  "rainfall_mm"
+  "rainfall_mm",
+  "dist_to_flood_structure_m",
+  "flood_structure_count_1km",
+  "dist_to_road_project_m",
+  "road_project_count_1km"
 ]

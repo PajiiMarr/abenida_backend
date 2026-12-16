@@ -7,6 +7,7 @@
     "hand",
     "flow_accumulation",
     "distance_to_river",
+    "distance_to_shore",
     "chirps",
     "gpm",
     "population_density"
@@ -39,6 +40,7 @@
     "hand",
     "flow_accumulation",
     "distance_to_river",
+    "distance_to_shore",
     "chirps",
     "gpm",
     "population_density",
@@ -61,7 +63,7 @@
     "hand_dem_ratio",
     "flow_dist_ratio"
   ],
-  "n_raw": 10,
+  "n_raw": 11,
   "n_engineered": 18,
-  "n_total": 28
+  "n_total": 29
 }

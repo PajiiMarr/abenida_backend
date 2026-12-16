@@ -1,7 +1,7 @@
 {
-  "total_samples": 44178,
-  "n_features": 29,
-  "n_raw_features": 10,
+  "total_samples": 31812,
+  "n_features": 34,
+  "n_raw_features": 15,
   "n_engineered_features": 18,
   "feature_names": [
     "dem",
@@ -11,6 +11,7 @@
     "hand",
     "flow_accumulation",
     "distance_to_river",
+    "distance_to_shore",
     "chirps",
     "gpm",
     "population_density",
@@ -32,9 +33,13 @@
     "dem_river_ratio",
     "hand_dem_ratio",
     "flow_dist_ratio",
-    "rainfall_mm"
+    "rainfall_mm",
+    "dist_to_flood_structure_m",
+    "flood_structure_count_1km",
+    "dist_to_road_project_m",
+    "road_project_count_1km"
   ],
-  "flood_samples": 17516,
-  "non_flood_samples": 26662,
-  "flood_percentage": 39.648693920050704
+  "flood_samples": 14445,
+  "non_flood_samples": 17367,
+  "flood_percentage": 45.40739343643908
 }

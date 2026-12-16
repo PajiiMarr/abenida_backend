@@ -1,8 +1,8 @@
 {
-  "n_samples": 44178,
-  "n_flood": 17516,
-  "n_non_flood": 26662,
-  "flood_ratio": 0.39648693920050704,
+  "n_samples": 31812,
+  "n_flood": 14445,
+  "n_non_flood": 17367,
+  "flood_ratio": 0.4540739343643908,
   "crs": "EPSG:32651",
   "metadata": {
     "crs": "EPSG:32651",

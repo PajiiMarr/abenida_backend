@@ -31,6 +31,7 @@ FEATURE_RASTER_MAP: Dict[str, str] = {
     "hand": "hand_aligned.tif",
     "flow_accumulation": "flow_accumulation_aligned.tif",
     "distance_to_river": "distance_to_river_aligned.tif",
+    "distance_to_shore": "distance_to_shore_aligned.tif",
     "drainage_density": "drainage_density_aligned.tif",
     "chirps": "chirps_aligned.tif",
     "gpm": "gpm_aligned.tif",

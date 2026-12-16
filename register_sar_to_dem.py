@@ -1,36 +1,49 @@
 #!/usr/bin/env python
 """
 Register SAR layers (flood map, diff dB, NDFI) to the DEM grid (georeferenced reprojection).
-
-Every input must already carry a CRS and a real geotransform. Files without
-them are rejected instead of guessed.
 """
+
 import argparse
 import logging
 import os
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
 import numpy as np
 import rasterio
 from rasterio.transform import array_bounds
 from rasterio.warp import Resampling, reproject, transform_bounds
 
+load_dotenv()
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path("/Users/mar/lectures/thesis 1/fsm/datas/FOR TRAINING")
-OUTPUT_DIR = Path("./outputs/phase2/registered_sar")
+# Read from .env, fall back to the absolute path
+BASE_DIR = Path(os.getenv(
+    "BASE_DIR",
+    "/Users/mar/lectures/thesis 1/fsm/datas/FOR TRAINING/TOPOGRAPHIC DATAS/Zamboanga_DEM.tif",
+))
+
+OUTPUT_DIR = Path(os.getenv("REGISTERED_SAR_DIR", "./outputs/phase2/registered_sar"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Override on the server with the DEM_PATH env var
-DEM_PATH = Path(os.getenv("DEM_PATH", BASE_DIR / "TOPOGRAPHIC DATAS/Zamboanga_DEM.tif"))
+DEM_PATH = Path(os.getenv(
+    "DEM_PATH",
+    "./outputs/phase2/aligned/dem_aligned.tif",
+))
 
 SAR_EVENTS = {
-    'jul_2024': {
-        'flood_map': BASE_DIR / "SAR DATAS/July 12-16, 2024/outputs/flood_map.tif",
-        'diff_db':   BASE_DIR / "SAR DATAS/July 12-16, 2024/outputs/diff_db.tif",
-        'ndfi':      BASE_DIR / "SAR DATAS/July 12-16, 2024/outputs/ndfi.tif",
+    'oct_2022': {
+        'flood_map': BASE_DIR / "SAR DATAS/OCT_2022/outputs/flood_map.tif",
+        'diff_db':   BASE_DIR / "SAR DATAS/OCT_2022/outputs/diff_db.tif",
+        'ndfi':      BASE_DIR / "SAR DATAS/OCT_2022/outputs/ndfi.tif",
+    },
+    'jan_2023': {
+        'flood_map': BASE_DIR / "SAR DATAS/JAN_2023/outputs/flood_map.tif",
+        'diff_db':   BASE_DIR / "SAR DATAS/JAN_2023/outputs/diff_db.tif",
+        'ndfi':      BASE_DIR / "SAR DATAS/JAN_2023/outputs/ndfi.tif",
     },
 }
 

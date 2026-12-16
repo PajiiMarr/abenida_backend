@@ -100,7 +100,7 @@ app.add_middleware(
     allow_origin_regex=r"https://fsizc-.*\.vercel\.app",
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Risk-Breaks"],  # your raster code reads this header
+    expose_headers=["X-Risk-Breaks"],
 )
 
 # ---------- API key auth ----------
@@ -133,20 +133,12 @@ except Exception as e:
     logger.error(f"Failed to initialize Supabase client: {e}")
     supabase = None
 
-# Event keys follow the built-in convention: oct_2022, jan_2023, ...
 MONTH_ABBR = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 
 def _event_sort_key(event_name: str):
-    """
-    Chronological sort key for event ids like 'oct_2022', 'jan_2023'.
-    - 'overall' is pinned first.
-    - Known month_year keys are sorted by (year, month).
-    - Anything unrecognised goes last, alphabetically (won't break the API).
-    """
     if event_name == "overall":
         return (0, 0, 0, "")
-
     parts = event_name.rsplit("_", 1)
     if len(parts) == 2:
         month_abbr, year_str = parts
@@ -159,8 +151,6 @@ def _event_sort_key(event_name: str):
             return (1, year, month, "")
         except ValueError:
             pass
-
-    # Unrecognised key: keep it deterministic and after real events
     return (2, 0, 0, event_name)
 
 
@@ -169,7 +159,6 @@ def upload_to_azure(file_bytes: bytes, blob_name: str):
         raise ValueError("BLOB_SAS_URL is not configured.")
     base_url, sas_token = BLOB_SAS_URL.split("?", 1)
     blob_url = f"{base_url}/{blob_name}?{sas_token}"
-    # Small blocks + long timeouts so slow uplinks don't hit the socket write timeout
     blob_client = BlobClient.from_blob_url(
         blob_url,
         max_block_size=4 * 1024 * 1024,
@@ -183,6 +172,7 @@ def upload_to_azure(file_bytes: bytes, blob_name: str):
         timeout=600,
     )
     return f"{base_url}/{blob_name}"
+
 # ---------- Paths & Data ----------
 OUTPUT_DIR = PHASE2_DIR
 COMPARISON_CSV = PHASE3_DIR / "suite_model_comparison.csv"
@@ -228,7 +218,6 @@ class GenerateRasterRequest(BaseModel):
 
 # ---------- Model / event resolution ----------
 def _resolve(event: str, model: str) -> str:
-    """Validate event + model, return the canonical model id."""
     try:
         m = resolve_model(model)
         path = model_path(event, m)
@@ -244,7 +233,7 @@ def _load(event: str, model: str):
     except Exception as e:
         raise HTTPException(500, f"Could not load model '{model}' for '{event}': {e}")
 
-# ---------- Risk classification (breaks are per event + model) ----------
+# ---------- Risk classification ----------
 DEFAULT_BREAKS = [0.40, 0.55, 0.70]
 
 RISK_LEVELS = [
@@ -300,8 +289,6 @@ def _risk_mapping(event: str = "overall", model: str = DEFAULT_MODEL) -> List[di
         for r, lo, hi in zip(RISK_LEVELS, lowers, uppers)
     ]
 
-
-
 # ---------- Flood-able terrain gating ----------
 def _domain_check(raw: Dict[str, float]) -> Tuple[Optional[str], Optional[str]]:
     d = raw.get("distance_to_river")
@@ -352,19 +339,12 @@ def _baseline(names: List[str]) -> np.ndarray:
             _BASELINE = np.zeros(len(names), dtype=np.float64)
     return _BASELINE
 
-def _feature_attributions(
-    model,
-    coords: np.ndarray,
-    x: np.ndarray,
-    names: List[str],
-    top_k: int = 5,
-) -> List[Dict[str, Any]]:
-    """Ablate each feature to its baseline mean; one batched model call per point."""
+def _feature_attributions(model, coords, x, names, top_k: int = 5):
     x = np.asarray(x, dtype=np.float64).reshape(1, -1)
     k = min(len(names), x.shape[1])
     base = _baseline(names)
 
-    X = np.repeat(x, k + 1, axis=0)          # row 0 = original, row i+1 = feature i ablated
+    X = np.repeat(x, k + 1, axis=0)
     for i in range(k):
         X[i + 1, i] = base[i]
     p = predict_proba(model, np.repeat(coords, k + 1, axis=0), X)
@@ -384,7 +364,6 @@ def _feature_attributions(
 
 # ---------- Raster generation ----------
 def _build_susceptibility(model: str, event: str) -> Tuple[np.ndarray, List[float], Path, Path]:
-    """Predict the full raster for one (event, model), save probability + class GeoTIFFs and breaks."""
     mdl = _load(event, model)
     raster, meta = predict_full_raster(mdl, suite_features())
 
@@ -402,57 +381,73 @@ def _build_susceptibility(model: str, event: str) -> Tuple[np.ndarray, List[floa
     return raster, breaks, out_proba, out_classes
 
 # ---------- Retraining on new events ----------
-_RETRAIN_LOCK = threading.Lock()          # one retrain at a time (GWR/SVM are heavy)
+_RETRAIN_LOCK = threading.Lock()
 _RETRAIN_STATUS: Dict[str, str] = {}
 _RETRAIN_LOGS: Dict[str, List[str]] = {}
 
 def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_ndfi_path: str, event_name: str):
-    """
-    Register the new event's SAR layers, rebuild the dataset, then run run_suite.py
-    for the new event, 'overall' and every holdout_<event>. Finally regenerate the
-    default-model rasters for the new event and overall.
-    """
     with _RETRAIN_LOCK:
         _RETRAIN_STATUS[event_name] = "running"
         _RETRAIN_LOGS[event_name] = ["[System] Starting retraining pipeline..."]
         logger.info(f"Starting retraining for event: {event_name}")
 
-        env = {**os.environ, "DYNAMIC_EVENT_NAME": event_name, "SUITE_NEW_EVENT": event_name, "PYTHONUNBUFFERED": "1"}
-        
+        env = {
+            **os.environ,
+            "DYNAMIC_EVENT_NAME": event_name,
+            "SUITE_NEW_EVENT": event_name,
+            "PYTHONUNBUFFERED": "1",
+        }
+
         steps = [
-            (1, ["register_sar_to_dem.py", "--event", event_name, "--flood", new_flood_map_path, "--diff", new_diff_db_path, "--ndfi", new_ndfi_path]),
+            (1, ["register_sar_to_dem.py", "--event", event_name,
+                 "--flood", new_flood_map_path, "--diff", new_diff_db_path,
+                 "--ndfi", new_ndfi_path]),
             (2, ["-m", "app.preprocessing.pipeline", "--standardize"]),
             (3, ["-m", "app.training.run_suite"]),
         ]
-        
+
         try:
             for step_num, step_cmd in steps:
-                _RETRAIN_LOGS[event_name].append(f"\n--- Running Step {step_num}/3: {step_cmd[0]} ---")
-                
+                _RETRAIN_LOGS[event_name].append(
+                    f"\n--- Running Step {step_num}/3: {step_cmd[0]} ---"
+                )
                 process = subprocess.Popen(
                     [sys.executable, *step_cmd],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    env=env,
-                    bufsize=1
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, env=env, bufsize=1,
                 )
-
                 for line in process.stdout:
                     _RETRAIN_LOGS[event_name].append(line.rstrip())
-
                 process.wait()
                 if process.returncode != 0:
                     _RETRAIN_STATUS[event_name] = f"Failed at {step_cmd[0]}"
-                    _RETRAIN_LOGS[event_name].append(f"\n[Error] Step failed with exit code {process.returncode}")
+                    _RETRAIN_LOGS[event_name].append(
+                        f"\n[Error] Step failed with exit code {process.returncode}"
+                    )
                     return
 
             _RETRAIN_LOGS[event_name].append("\n[System] Regenerating rasters...")
             _RETRAIN_STATUS[event_name] = "Regenerating rasters..."
             register_dynamic_event(event_name)
 
+            # Regenerate rasters for every model that exists for this event (and overall)
+            from app.models.suite_registry import available_events as _avail
+            avail = _avail() or {}
             for ev in (event_name, "overall"):
-                _build_susceptibility(DEFAULT_MODEL, ev)
+                models_for_ev = avail.get(ev, [])
+                if not models_for_ev:
+                    models_for_ev = [DEFAULT_MODEL]
+                for mdl in models_for_ev:
+                    try:
+                        _build_susceptibility(mdl, ev)
+                        _RETRAIN_LOGS[event_name].append(
+                            f"[System] Raster generated: {ev}/{mdl}"
+                        )
+                    except Exception as e:
+                        logger.warning(f"Could not build susceptibility for {ev}/{mdl}: {e}")
+                        _RETRAIN_LOGS[event_name].append(
+                            f"[Warn] Raster skipped for {ev}/{mdl}: {e}"
+                        )
 
             _RETRAIN_STATUS[event_name] = "done"
             _RETRAIN_LOGS[event_name].append("\n[System] Retraining complete!")
@@ -462,6 +457,16 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_
             _RETRAIN_STATUS[event_name] = f"Failed: {str(e)}"
             _RETRAIN_LOGS[event_name].append(f"\n[Error] {str(e)}")
 
+
+
+def _dataset_rows() -> int:
+    # Row count of full_dataset_engineered.csv (header excluded)
+    path = OUTPUT_DIR / "full_dataset_engineered.csv"
+    try:
+        with open(path, "rb") as f:
+            return max(sum(1 for _ in f) - 1, 0)
+    except Exception:
+        return 0
 
 @app.get("/")
 async def root():
@@ -502,6 +507,7 @@ async def get_status():
         "models_loaded": available_events(),
         "active_feature_count": n_features,
         "sample_points_loaded": sample_points is not None,
+        "dataset_rows": _dataset_rows(),
     }
 
 @app.get("/api/models")
@@ -559,7 +565,6 @@ async def list_event_models():
             "metrics": metrics,
         })
 
-    # Chronological order (year, then month); 'overall' stays first.
     out.sort(key=lambda x: _event_sort_key(x["event"]))
     return {"events": out}
 
@@ -587,7 +592,7 @@ async def stream_retrain_logs(event: str):
                     for log_line in current_logs[last_idx:]:
                         yield f"data: {json.dumps({'log': log_line})}\n\n"
                     last_idx = len(current_logs)
-            
+
             status = _RETRAIN_STATUS.get(event, "unknown")
             if status == "done" or status.startswith("Failed"):
                 yield f"data: {json.dumps({'status': status})}\n\n"
@@ -673,7 +678,6 @@ async def upload_flood_event(
         except ValueError:
             raise HTTPException(422, "Invalid day for the selected month and year.")
 
-        # Same convention as the built-in events: oct_2022, jan_2023, ...
         safe_event_name = f"{MONTH_ABBR[month - 1]}_{year}"
         if safe_event_name in FLOOD_EVENTS or safe_event_name in available_events():
             raise HTTPException(409, f"Event '{safe_event_name}' already exists.")
@@ -753,16 +757,12 @@ async def predict_point(req: PredictPointRequest):
     model = _load(req.event, model_id)
     names = suite_features()
 
-
-    # convert lat, lang to a grid cell
     try:
         row, col = pixel_at(req.lat, req.lng)
     except Exception as e:
         raise HTTPException(422, f"Point is outside the model grid: {e}")
     coords = np.array([[row, col]], dtype=np.float64)
 
-
-    # get the sample terrain values from the aligned rasters
     if req.features is not None:
         missing = [k for k in names if k not in req.features]
         if missing:
@@ -793,8 +793,6 @@ async def predict_point(req: PredictPointRequest):
         except Exception as e:
             raise HTTPException(422, f"Could not build feature vector at point: {e}")
 
-
-    # predict the probability
     try:
         proba = float(predict_proba(model, coords, x)[0])
     except Exception as e:
@@ -813,7 +811,6 @@ async def predict_point(req: PredictPointRequest):
         "model": model_id,
         "event": req.event,
         "in_domain": True,
-        # classify the risk with quantile breaks
         **_risk_payload(proba, req.event, model_id),
     }
 
@@ -920,7 +917,6 @@ async def predict_batch(req: PredictBatchRequest):
     dependencies=[Depends(require_key)],
 )
 def generate_susceptibility(req: GenerateRasterRequest):
-    """Run full-raster prediction and save GeoTIFFs (probability + risk classes)."""
     model_id = _resolve(req.event, req.model)
 
     try:
@@ -949,7 +945,6 @@ def generate_susceptibility(req: GenerateRasterRequest):
 
 @app.get("/api/susceptibility/at")
 async def susceptibility_at(lat: float, lng: float, model: str = DEFAULT_MODEL, event: str = "overall"):
-    """Fast lookup from the cached susceptibility GeoTIFF."""
     import pyproj
     import rasterio
     from rasterio.transform import rowcol
@@ -1040,3 +1035,4 @@ async def get_raster(event: str, model: str):
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
+    

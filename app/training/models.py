@@ -1,9 +1,11 @@
+# backend/app/training/models.py
 """
 Machine Learning Models for Flood Susceptibility
 Phase 3: GWR, MGWR, MARS, SVM, and Stacking Ensemble
-(+ 20-model suite: 5 models x oct_2022 / jan_2023 / jul_2024 / overall)
+(+ model suite: 6 models x each event / overall / leave-one-event-out)
 (+ m5: true GWR -> MARS -> SVM pipeline)
 (+ GWPCA applied before GWR/MGWR to fix multicollinearity-induced singular matrices)
+Tuning defaults live in suite_registry.py (config.py may override).
 """
 
 import json
@@ -11,6 +13,7 @@ import numpy as np
 import pandas as pd
 import logging
 import warnings
+import os
 from typing import Tuple, Optional, Dict, Any, List
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.svm import SVC
@@ -37,29 +40,29 @@ import joblib
 from pathlib import Path
 
 from app.preprocessing.config import GWPCA_PARAMS, AVAILABLE_EVENTS
+from app.preprocessing import config as _cfg
+from app.training import suite_registry as _reg
 
 logger = logging.getLogger(__name__)
 
 # Single source of truth: config.py
 VARIANCE_THRESHOLD = GWPCA_PARAMS["variance_threshold"]
 
-# SVM Bayesian tuning settings. Optionally define SVM_TUNING in config.py to
-# override these defaults (see keys below).
-from app.preprocessing import config as _cfg
-SVM_TUNING = {
-    "n_trials": 50,          # Bayesian (TPE) iterations
-    "cv_folds": 5,           # CV folds per trial
-    "max_tune_samples": 5000,  # tune on a stratified subsample, refit on all
-    **getattr(_cfg, "SVM_TUNING", {}),
-}
 
-# Spatial-block settings (override via SPATIAL_CV in config.py). Coordinates
-# are cut into a blocks_per_axis x blocks_per_axis grid; whole blocks go to
-# either train or test (and to a single CV fold), never both.
-SPATIAL_CV = {
-    "blocks_per_axis": 12,
-    **getattr(_cfg, "SPATIAL_CV", {}),
-}
+def _tuning(name):
+    """Registry defaults, overridable from config.py."""
+    return {**getattr(_reg, name), **getattr(_cfg, name, {})}
+
+
+SVM_TUNING = _tuning("SVM_TUNING")
+MARS_TUNING = _tuning("MARS_TUNING")
+GWPCA_TUNING = _tuning("GWPCA_TUNING")
+GWPCA_FIXED_K = None if os.environ.get("GWPCA_LOO") == "1" \
+                else int(os.environ.get("GWPCA_FIXED_K", "55"))
+MGWR_TUNING = _tuning("MGWR_TUNING")
+# Coordinates are cut into a blocks_per_axis^2 grid; whole blocks go to either
+# train or test (and to a single CV fold), never both.
+SPATIAL_CV = _tuning("SPATIAL_CV")
 
 from scipy.linalg import LinAlgWarning
 
@@ -77,12 +80,9 @@ def _sanitize_coords(coords: np.ndarray) -> np.ndarray:
 
     unique = np.unique(coords_clean, axis=0)
     if len(unique) < len(coords_clean):
-        n_dupes = len(coords_clean) - len(unique)
-        logger.warning(f"Found {n_dupes} duplicate coordinates; adding jitter.")
         coords_clean = coords_clean + np.random.normal(0, 1e-6, coords_clean.shape)
 
     if np.std(coords_clean, axis=0).sum() < 1e-10:
-        logger.warning("All coordinates identical; adding larger jitter.")
         coords_clean = coords_clean + np.random.normal(0, 1e-3, coords_clean.shape)
 
     return coords_clean
@@ -415,8 +415,6 @@ class GWRModel:
             from mgwr.gwr import GWR
             from mgwr.sel_bw import Sel_BW
 
-            logger.info(f"Fitting GWR with {X.shape[0]} samples, {X.shape[1]} features")
-
             coords_clean = _sanitize_coords(coords)
             self._coords_train = coords_clean
 
@@ -440,9 +438,6 @@ class GWRModel:
                     try:
                         selector = Sel_BW(coords_clean, y_col, X_scaled, **kwargs)
                         self.bandwidth = float(selector.search(criterion=criterion))
-                        logger.info(
-                            f"Bandwidth selected via {name}: {self.bandwidth:.4f}"
-                        )
                         self.fixed = kwargs.get('fixed', self.fixed)
                         self.kernel = kwargs.get('kernel', self.kernel)
                         break
@@ -599,13 +594,13 @@ class MGWRModel:
     This replaces mgwr.MGWR, whose local solves diverged on this data.
     """
 
-    def __init__(self, multi: bool = True, fracs=None, ridge: float = 1e-2,
-                 max_iter: int = 40, tol: float = 5e-4):
+    def __init__(self, multi: bool = True, fracs=None, ridge: float = None,
+                 max_iter: int = None, tol: float = None):
         self.multi = multi
-        self.fracs = fracs or [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 0.99]
-        self.ridge = ridge
-        self.max_iter = max_iter
-        self.tol = tol
+        self.fracs = fracs or MGWR_TUNING["fracs"]
+        self.ridge = MGWR_TUNING["ridge"] if ridge is None else ridge
+        self.max_iter = int(max_iter or MGWR_TUNING["max_iter"])
+        self.tol = float(tol or MGWR_TUNING["tol"])
 
         self.results = None
         self.is_fitted = False
@@ -649,9 +644,6 @@ class MGWRModel:
             self._Xd_train = Xd
             k = Xd.shape[1]
 
-            logger.info(f"Fitting MGWR (numpy backfit) with {n} samples, "
-                        f"{X.shape[1]} features")
-
             D = cdist(coords_clean, coords_clean)
             Dsorted = np.sort(D, axis=1)
             grid = sorted({int(max(20, min(n - 1, round(f * n)))) for f in self.fracs})
@@ -686,8 +678,6 @@ class MGWRModel:
                 rss = np.sum((yz - fitted) ** 2)
                 rel = abs(rss_old - rss) / rss_old
                 self._n_iter = it + 1
-                logger.info(f"MGWR backfit iter {it + 1}: RSS={rss:.2f} "
-                            f"rel.change={rel:.2e}")
                 if rel < self.tol:
                     break
                 rss_old = rss
@@ -708,7 +698,7 @@ class MGWRModel:
             self.is_fitted = True
             del Wc, Ws, D, Dsorted
 
-            logger.info(f"MGWR fitted. R²: {self._r2:.4f}")
+            logger.info(f"MGWR fitted. R²: {self._r2:.4f} ({self._n_iter} iters)")
             return
 
         except Exception as e:
@@ -799,16 +789,21 @@ class MGWRModel:
 # ===========================================================================
 
 class MARSModeL(BaseEstimator, RegressorMixin):
-    """MARS with R earth backend priority, pymars/tree/forest fallbacks."""
+    """MARS with R earth backend priority, pymars/tree/forest fallbacks.
+
+    max_degree stays at 2 (manuscript); penalty and max_terms are tuned by
+    spatial-block CV AUC when tune=True.
+    """
 
     def __init__(self, max_degree: int = 2, penalty: float = 3.0,
                  random_state: int = 42, max_terms: int = 21,
-                 max_samples: int = 1000):
+                 max_samples: int = 1000, tune: bool = True):
         self.max_degree = max_degree
         self.penalty = penalty
         self.random_state = random_state
         self.max_terms = max_terms
         self.max_samples = max_samples
+        self.tune = tune
         self.model = None
         self.is_fitted = False
         self.feature_names = None
@@ -821,22 +816,64 @@ class MARSModeL(BaseEstimator, RegressorMixin):
             return X, y
         rng = np.random.RandomState(self.random_state)
         idx = rng.choice(n, size=self.max_samples, replace=False)
-        logger.info(f"MARS: subsampling {n} -> {self.max_samples} samples")
         return X[idx], y[idx]
 
-    def fit(self, X, y):
+    def _tune(self, X, y, groups=None):
+        """Pick (penalty, max_terms) by CV AUC on a stratified subsample."""
+        cfg = MARS_TUNING
+        if not cfg.get("enabled", True):
+            return
+        yb = (np.asarray(y) > 0.5).astype(int)
+        if len(np.unique(yb)) < 2:
+            return
+        idx = _stratified_subsample(yb, cfg["max_tune_samples"], self.random_state)
+        Xt, yt = X[idx], yb[idx]
+        gt = None if groups is None else np.asarray(groups)[idx]
+        folds = int(cfg["cv_folds"])
+        if gt is not None and len(np.unique(gt)) >= folds:
+            cv = StratifiedGroupKFold(n_splits=folds, shuffle=True,
+                                      random_state=self.random_state)
+            splits = list(cv.split(Xt, yt, gt))
+        else:
+            cv = StratifiedKFold(n_splits=folds, shuffle=True,
+                                 random_state=self.random_state)
+            splits = list(cv.split(Xt, yt))
+
+        best = None
+        for pen in cfg["penalties"]:
+            for mt in cfg["max_terms"]:
+                try:
+                    scores = []
+                    for tr, te in splits:
+                        if len(np.unique(yt[te])) < 2:
+                            continue
+                        b = EarthBackend(self.max_degree, pen, mt).fit(
+                            Xt[tr], yt[tr].astype(float))
+                        p = np.asarray(b.predict(Xt[te])).flatten()
+                        if np.std(p) < 1e-9:
+                            continue
+                        scores.append(roc_auc_score(yt[te], p))
+                except Exception:
+                    return                      # R/earth unavailable: keep defaults
+                if scores and (best is None or np.mean(scores) > best[0]):
+                    best = (float(np.mean(scores)), pen, mt)
+        if best is not None:
+            self.penalty, self.max_terms = best[1], best[2]
+            logger.info(f"MARS tuned: penalty={self.penalty}, "
+                        f"max_terms={self.max_terms}, CV AUC={best[0]:.4f}")
+
+    def fit(self, X, y, groups=None):
         X = np.asarray(X)
         y = np.asarray(y)
+
+        if self.tune:
+            self._tune(X, y, groups)
 
         try:
             backend = EarthBackend(
                 max_degree=self.max_degree,
                 penalty=self.penalty,
                 max_terms=self.max_terms,
-            )
-            logger.info(
-                f"Fitting MARS (R earth) with {X.shape[0]} samples, "
-                f"{X.shape[1]} features, max_degree={self.max_degree}"
             )
             backend.fit(X, y)
             n_check = min(200, X.shape[0])
@@ -859,8 +896,8 @@ class MARSModeL(BaseEstimator, RegressorMixin):
         try:
             from pymars import Earth
             X_fit, y_fit = self._subsample(X, y)
-            # Manuscript: second-order interaction terms. Keep max_degree (2) at any
-            # feature count; only drop to 1 if the degree-2 fit itself fails.
+            # Manuscript: second-order interaction terms. Keep max_degree (2); only
+            # drop to 1 if the degree-2 fit itself fails.
             for deg in dict.fromkeys([self.max_degree, 1]):
                 try:
                     self.model = Earth(
@@ -878,10 +915,6 @@ class MARSModeL(BaseEstimator, RegressorMixin):
                                f"interaction terms NOT included")
             self.is_fitted = True
             self._backend = "pymars"
-            nterms = (getattr(self.model, "nterms_", None)
-                      or getattr(self.model, "n_terms", None)
-                      or len(getattr(self.model, "coef_", [])))
-            logger.info(f"MARS (pymars) fitted: {nterms} terms, degree={deg}")
             return self
         except ImportError:
             logger.info("pymars unavailable — using DecisionTree")
@@ -1025,21 +1058,23 @@ class SVMModel(BaseEstimator, ClassifierMixin):
         base_svm = SVC(kernel='rbf', class_weight='balanced', random_state=42)
         grid = GridSearchCV(
             base_svm,
-            {'C': [0.1, 1, 10], 'gamma': [0.1, 1]},
+            {'C': [0.1, 1, 10, 100], 'gamma': [0.01, 0.1, 1]},
             cv=min(cv, 3), scoring='roc_auc', n_jobs=-1, verbose=0,
         )
         grid.fit(X_scaled, y)
         self.tuning = {"method": "grid_search", "cv_auc": float(grid.best_score_)}
         return dict(grid.best_params_)
 
-    def _tune_bayes(self, X_scaled, y, groups=None):
+    def _tune_bayes(self, X_scaled, y, groups=None, n_trials=None):
         """Bayesian optimisation (Optuna TPE) of C and gamma, maximising CV AUC."""
         import optuna
         optuna.logging.set_verbosity(optuna.logging.WARNING)
 
-        n_trials = int(SVM_TUNING["n_trials"])
+        n_trials = int(n_trials or SVM_TUNING["n_trials"])
         folds = int(SVM_TUNING["cv_folds"])
         cap = SVM_TUNING["max_tune_samples"]
+        c_lo, c_hi = SVM_TUNING["C_range"]
+        g_lo, g_hi = SVM_TUNING["gamma_range"]
 
         y = np.asarray(y)
         g = None if groups is None else np.asarray(groups)
@@ -1057,12 +1092,10 @@ class SVMModel(BaseEstimator, ClassifierMixin):
             gt = None
             cv = StratifiedKFold(n_splits=folds, shuffle=True, random_state=42)
             cv_scheme = "stratified_random"
-        logger.info(f"SVM Bayesian tuning: {n_trials} trials x {folds}-fold "
-                    f"{cv_scheme} CV on {len(yt)} / {len(y)} samples")
 
         def objective(trial):
-            C = trial.suggest_float("C", 1e-2, 1e2, log=True)
-            gamma = trial.suggest_float("gamma", 1e-3, 1e1, log=True)
+            C = trial.suggest_float("C", c_lo, c_hi, log=True)
+            gamma = trial.suggest_float("gamma", g_lo, g_hi, log=True)
             svc = SVC(C=C, gamma=gamma, kernel='rbf',
                       class_weight='balanced', random_state=42)
             return float(cross_val_score(
@@ -1071,30 +1104,32 @@ class SVMModel(BaseEstimator, ClassifierMixin):
 
         study = optuna.create_study(
             direction="maximize",
-            sampler=optuna.samplers.TPESampler(seed=42),
+            sampler=optuna.samplers.TPESampler(seed=42, multivariate=True),
         )
+        # seed the search with sklearn's gamma='scale' heuristic
+        study.enqueue_trial({"C": 1.0,
+                            "gamma": float(np.clip(1.0 / Xt.shape[1], g_lo, 0.05))})
         study.optimize(objective, n_trials=n_trials)
         self.tuning = {"method": "bayesian_tpe_optuna", "n_trials": n_trials,
                        "cv_folds": folds, "cv_scheme": cv_scheme,
                        "tune_samples": int(len(yt)),
                        "cv_auc": float(study.best_value)}
-        logger.info(f"Best CV AUC {study.best_value:.4f} with {study.best_params}")
+        logger.info(f"SVM tuned ({n_trials} trials, {cv_scheme}): "
+                    f"CV AUC {study.best_value:.4f} {study.best_params}")
         return {"C": float(study.best_params["C"]),
                 "gamma": float(study.best_params["gamma"])}
 
     def fit(self, X, y, tune_hyperparams: bool = True, cv: int = 5,
-            groups=None):
-        logger.info(f"Fitting SVM with {X.shape[0]} samples, {X.shape[1]} features")
+            groups=None, n_trials=None):
         self.scaler = StandardScaler()
         X_scaled = self.scaler.fit_transform(X)
 
         if tune_hyperparams:
             try:
-                self.best_params = self._tune_bayes(X_scaled, y, groups)
+                self.best_params = self._tune_bayes(X_scaled, y, groups, n_trials)
             except ImportError:
                 logger.warning("optuna not installed; falling back to grid search")
                 self.best_params = self._tune_grid(X_scaled, y, cv)
-            logger.info(f"Best parameters: {self.best_params}")
             inner_svm = SVC(
                 C=self.best_params['C'],
                 gamma=self.best_params['gamma'],
@@ -1108,12 +1143,14 @@ class SVMModel(BaseEstimator, ClassifierMixin):
                 class_weight='balanced', random_state=42,
             )
 
+        # calibration folds: spatial-block when groups allow it
         cal_cv = 3
         if groups is not None:
             g = np.asarray(groups)
-            if len(np.unique(g)) >= 3:
+            n_cal = 5 if len(np.unique(g)) >= 5 else 3
+            if len(np.unique(g)) >= n_cal:
                 cal_cv = list(StratifiedGroupKFold(
-                    n_splits=3, shuffle=True, random_state=42
+                    n_splits=n_cal, shuffle=True, random_state=42
                 ).split(X_scaled, y, g))
 
         self.model = CalibratedClassifierCV(
@@ -1121,7 +1158,6 @@ class SVMModel(BaseEstimator, ClassifierMixin):
         )
         self.model.fit(X_scaled, y)
         self.is_fitted = True
-        logger.info("SVM model fitted successfully")
         return self
 
     def predict(self, X):
@@ -1160,8 +1196,6 @@ class StackingEnsemble:
         self.scaler = None
 
     def fit(self, X_train, y_train, X_val=None, y_val=None):
-        logger.info(f"Fitting Stacking Ensemble with {X_train.shape[0]} samples")
-
         self.scaler = StandardScaler()
         X_scaled = self.scaler.fit_transform(X_train)
 
@@ -1199,7 +1233,6 @@ class StackingEnsemble:
         )
         self.stacked_model.fit(X_scaled, y_train)
         self.is_fitted = True
-        logger.info("Stacking ensemble fitted successfully")
 
     def predict(self, X):
         if not self.is_fitted:
@@ -1232,11 +1265,12 @@ class ModelEvaluator:
     def evaluate(y_true, y_pred, y_proba=None):
         metrics = {
             'accuracy': accuracy_score(y_true, y_pred),
-            'precision': precision_score(y_true, y_pred, average='weighted', zero_division=0),
-            'recall': recall_score(y_true, y_pred, average='weighted', zero_division=0),
-            'f1': f1_score(y_true, y_pred, average='weighted', zero_division=0),
+            'precision': precision_score(y_true, y_pred, zero_division=0),
+            'recall': recall_score(y_true, y_pred, zero_division=0),
+            'f1': f1_score(y_true, y_pred, zero_division=0),
             'kappa': cohen_kappa_score(y_true, y_pred),
         }
+        
         if y_proba is not None:
             try:
                 metrics['roc_auc'] = roc_auc_score(y_true, y_proba)
@@ -1247,6 +1281,7 @@ class ModelEvaluator:
             metrics['rmse'] = np.sqrt(mse)
             metrics['mae'] = mean_absolute_error(y_true, y_proba)
             metrics['r2'] = r2_score(y_true, y_proba)
+        
         return metrics
 
     @staticmethod
@@ -1266,7 +1301,7 @@ class ModelEvaluator:
         }
 
 # ===========================================================================
-# Suite: 5 models x (every event in config.AVAILABLE_EVENTS + overall)
+# Suite: 6 models x (every event in config.AVAILABLE_EVENTS + overall)
 # ===========================================================================
 
 EVENT_KEYS = tuple(AVAILABLE_EVENTS)
@@ -1317,18 +1352,8 @@ def _spatial_block_split(coords, y, test_size, seed, n_candidates=50):
 
 
 # ---------------------------------------------------------------------------
-# GWPCA transformer (local weighted PCA on anchor points, bisquare adaptive)
+# GWPCA transformer (local weighted PCA, adaptive Gaussian kernel)
 # ---------------------------------------------------------------------------
-# Drop-in replacement for the GWPCATransformer class in backend/app/training/models.py
-# (delete the old class; the imports below already exist at the top of models.py).
-#
-# Imports needed (already present in models.py):
-#   import numpy as np, logging
-#   from scipy.spatial import cKDTree
-#   from sklearn.decomposition import PCA
-#   from sklearn.preprocessing import StandardScaler
-#   VARIANCE_THRESHOLD, logger
-
 class GWPCATransformer:
     """
     Geographically weighted PCA (manuscript-aligned).
@@ -1339,7 +1364,7 @@ class GWPCATransformer:
       CV reconstruction error (the point and any pixel sharing its coordinates
       are excluded from its own local PCA).
     - Components: smallest number whose GLOBAL cumulative variance reaches
-      `variance_threshold` (GWPCA_PARAMS['variance_threshold'], default 85%).
+      `variance_threshold` (GWPCA_PARAMS['variance_threshold']).
     - Scores: each observation is projected with the local loadings computed AT
       ITS OWN LOCATION (exact_scores=True). With exact_scores=False, the loadings
       of the nearest of `n_anchors` anchor points are used instead (much faster
@@ -1348,23 +1373,22 @@ class GWPCATransformer:
     """
 
     def __init__(self, variance_threshold=VARIANCE_THRESHOLD, n_anchors=300,
-                 k_frac=None, min_k=None, random_state=42,
-                 exact_scores=True, n_cv=400, max_k=3000, k_tol=5,
-                 chunk=2000):
+             k_frac=None, min_k=None, random_state=42,
+             exact_scores=True, n_cv=None, max_k=None, k_tol=None,
+             chunk=2000, fixed_k=None):
         self.variance_threshold = variance_threshold
         self.n_anchors = n_anchors
         self.k_frac = k_frac          # if set, skips the search: k = k_frac * n
         self.min_k = min_k            # lower bound for the search (default p + 5)
         self.random_state = random_state
         self.exact_scores = exact_scores
-        self.n_cv = n_cv
-        self.max_k = max_k
-        self.k_tol = k_tol
+        self.n_cv = int(n_cv or GWPCA_TUNING["n_cv"])
+        self.max_k = int(max_k or GWPCA_TUNING["max_k"])
+        self.k_tol = k_tol or GWPCA_TUNING["k_tol"]
         self.chunk = chunk
+        self.fixed_k = fixed_k if fixed_k is not None else GWPCA_FIXED_K
 
-    # ------------------------------------------------------------------
     # Core: one local weighted PCA from a neighbourhood
-    # ------------------------------------------------------------------
     def _local_pca(self, Zn, d):
         """Zn: (k, p) neighbour data, d: (k,) distances (ascending). -> mu, V, ratio."""
         h = max(float(d[-1]) * 1.0000001, 1e-9)
@@ -1392,9 +1416,7 @@ class GWPCATransformer:
         keep = d > 0
         return d[keep][:k], nb[keep][:k]
 
-    # ------------------------------------------------------------------
     # Bandwidth: golden-section search on leave-one-out CV
-    # ------------------------------------------------------------------
     def _loo_cv(self, k, idx):
         k = int(round(k))
         err = 0.0
@@ -1428,11 +1450,10 @@ class GWPCATransformer:
                 d_ = a + phi * (b - a)
                 fd = self._loo_cv(d_, idx)
         k = int(round((a + b) / 2))
-        logger.info(f"GWPCA golden-section LOO-CV bandwidth: k={k} neighbours "
-                    f"(searched {lo}-{hi}, {len(idx)} CV points)")
+        logger.info(f"GWPCA LOO-CV bandwidth: k={k} (searched {lo}-{hi}, "
+                    f"{len(idx)} CV points)")
         return k
 
-    # ------------------------------------------------------------------
     def fit(self, coords, X):
         coords = np.asarray(coords, float)
         self.scaler_ = StandardScaler()
@@ -1447,7 +1468,11 @@ class GWPCATransformer:
         self.coords_, self.Z_ = coords, Z
         self.tree_ = cKDTree(coords)
 
-        if self.k_frac is not None:
+        if self.fixed_k is not None:
+            self.k_ = int(np.clip(int(self.fixed_k), p + 5, n - 1))
+            logger.info(f"GWPCA bandwidth FIXED at k={self.k_} "
+                        f"(GWPCA_FIXED_K={GWPCA_FIXED_K})")
+        elif self.k_frac is not None:
             self.k_ = int(np.clip(self.k_frac * n, p + 5, n - 1))
         else:
             self.k_ = self._select_k()
@@ -1476,11 +1501,9 @@ class GWPCATransformer:
             self.anchor_tree_ = cKDTree(coords[a_idx])
 
         logger.info(f"GWPCA fit: {self.n_components_} components, k={self.k_}, "
-                    f"local var explained={self.local_variance_explained_:.2%}, "
-                    f"scores={'exact per-point' if self.exact_scores else 'nearest-anchor'}")
+                    f"local var explained={self.local_variance_explained_:.2%}")
         return self
 
-    # ------------------------------------------------------------------
     def transform(self, coords, X):
         coords = np.asarray(coords, float)
         Z = self.scaler_.transform(np.asarray(X, float))
@@ -1508,33 +1531,38 @@ class GWPCASVMModel:
     """Model 1: GWPCA scores -> calibrated SVM."""
     name = "m1_gwpca_svm"
 
-    def __init__(self, random_state=42, variance_threshold=VARIANCE_THRESHOLD, **_):
-        self.gwpca = GWPCATransformer(variance_threshold, random_state=random_state)
+    def __init__(self, random_state=42, variance_threshold=VARIANCE_THRESHOLD,
+                 fixed_k=None, **_):
+        self.gwpca = GWPCATransformer(variance_threshold,
+                                      random_state=random_state,
+                                      fixed_k=fixed_k)
         self.svm = SVMModel()
 
     def fit(self, coords, X, y):
-        S = self.gwpca.fit_transform(coords, X)
-        self.svm.fit(S, y, tune_hyperparams=True, groups=_block_groups(coords))
+        X_pca = self.gwpca.fit_transform(coords, X)
+        groups = _block_groups(coords)
+        self.svm.fit(X_pca, y, tune_hyperparams=True, groups=groups)
+        from sklearn.metrics import roc_curve
+        fpr, tpr, thr = roc_curve(y, self.svm.predict_proba(X_pca)[:, 1])
+        self.threshold_ = float(thr[np.argmax(tpr - fpr)])
         return self
+
 
     def predict_proba(self, coords, X):
         return self.svm.predict_proba(self.gwpca.transform(coords, X))[:, 1]
 
     def get_summary(self):
-        return {"n_components": self.gwpca.n_components_,
-                "local_variance_explained": self.gwpca.local_variance_explained_,
-                "svm": self.svm.get_summary()}
+        return {"svm": self.svm.get_summary()}
+
 
 
 class GWRMGWRModel:
     """
     Model 2: GWPCA -> mean of GWR and MGWR probabilities.
 
-    GWPCA is applied first to eliminate multicollinearity between the 28
-    features; without it, local WLS at n=2000 is rank-deficient and mgwr
-    raises 'A singular matrix detected'. Matches the manuscript's stated
-    Objective 2 ('dimensionality reduction using GWPCA ... reduces
-    multicollinearity among factors conditioning the flood events').
+    GWPCA is applied first to eliminate multicollinearity between features;
+    without it, local WLS is rank-deficient and mgwr raises 'A singular
+    matrix detected' (manuscript Objective 2).
     """
     name = "m2_gwr_mgwr"
 
@@ -1547,8 +1575,6 @@ class GWRMGWRModel:
 
     def fit(self, coords, X, y):
         X_pca = self.gwpca.fit_transform(coords, X)
-        logger.info(f"[m2] GWPCA -> {self.gwpca.n_components_} components "
-                    f"(local var: {self.gwpca.local_variance_explained_:.2%})")
         idx = _stratified_subsample(y, self.max_spatial_samples, self.random_state)
         self.gwr.fit(coords[idx], X_pca[idx], y[idx])
         self.mgwr.fit(coords[idx], X_pca[idx], y[idx])
@@ -1575,15 +1601,15 @@ class GWPCAMARSModel:
         self.mars = MARSModeL(random_state=random_state)
 
     def fit(self, coords, X, y):
-        self.mars.fit(self.gwpca.fit_transform(coords, X), y)
+        # MARS on raw features (handles collinearity; keeps fine-grained detail)
+        self.mars.fit(X, y, groups=_block_groups(coords))
         return self
 
     def predict_proba(self, coords, X):
-        return self.mars.predict_proba(self.gwpca.transform(coords, X))[:, 1]
+        return self.mars.predict_proba(X)[:, 1]
 
     def get_summary(self):
-        return {"n_components": self.gwpca.n_components_,
-                "mars": self.mars.get_summary()}
+        return {"mars": self.mars.get_summary()}
 
 
 class SpatialStackingModel:
@@ -1623,13 +1649,15 @@ class SpatialStackingModel:
     def fit(self, coords, X, y):
         ib, im = _spatial_block_split(coords, y, self.meta_frac, self.random_state)
         cb, Xb, yb = coords[ib], X[ib], y[ib]
+        gb = _block_groups(cb)
 
-        self.svm.fit(Xb, yb, tune_hyperparams=False, groups=_block_groups(cb))
-        self.mars.fit(Xb, yb)
+        # base learners are now tuned (lighter SVM search than standalone models)
+        self.svm.fit(Xb, yb, tune_hyperparams=True, groups=gb,
+                     n_trials=SVM_TUNING["stack_trials"])
+        self.mars.fit(Xb, yb, groups=gb)
 
         # GWPCA is fit once here; reused by GWR, MGWR, and gwpca_lr.
         Xb_pca = self.gwpca.fit_transform(cb, Xb)
-        logger.info(f"[m4] GWPCA -> {self.gwpca.n_components_} components")
         sub = _stratified_subsample(yb, self.max_spatial_samples, self.random_state)
         self.gwr.fit(cb[sub], Xb_pca[sub], yb[sub])
         self.mgwr.fit(cb[sub], Xb_pca[sub], yb[sub])
@@ -1646,37 +1674,15 @@ class SpatialStackingModel:
                 "gwpca_components": self.gwpca.n_components_}
 
 
-# ===========================================================================
-# M5 — True GWR -> MARS -> SVM pipeline (with GWPCA pre-stage)
-# ===========================================================================
+def _logit(p, eps=0.02):
+    p = np.clip(np.asarray(p, dtype=float), eps, 1 - eps)
+    return np.log(p / (1 - p))
+
+
 class GWRMARSSVMPipeline:
     """
-    Sequential pipeline.
-
-    Stage 0 — GWPCA (collinearity reduction)
-        Fit GWPCA on (X, y). Produces n_components_ scores per sample.
-
-    Stage 1 — GWR (spatial regression)
-        Fit GWR on GWPCA scores. Derive:
-          β(x)  : local coefficients (n_components features)  -> spatial context
-          p_gwr : GWR-fitted probability (1 feature)
-
-    Stage 2 — MARS (non-linear feature extraction)
-        Fit MARS on the RAW features (MARS handles collinearity). Derive:
-          h_j(x) : hinge basis functions (m features)
-          p_mars : MARS-fitted probability (1 feature)
-        If the backend cannot expose hinge terms, only p_mars is used.
-
-    Stage 3 — SVM (final calibrated classifier)
-        Train on the stacked design matrix
-          Z = [ X_raw | h_j(x) | β(x) | p_gwr | p_mars ]
-        p_svm(x) is the final flood probability.
-
-        Leakage control: at fit time β, p_gwr and p_mars are OUT-OF-FOLD
-        (spatial-block K-fold): each training point's values come from GWR /
-        MARS models that never saw its block. Predicting new points uses the
-        final GWR / MARS fitted on all training data. Without this the SVM
-        learns from in-sample stage outputs that already encode the labels.
+    GWPCA -> GWR + MARS -> SVM.
+    SVM input: GWPCA scores + logits of spatial-block out-of-fold GWR / MARS probabilities.
     """
     name = "m5_gwr_mars_svm_pipeline"
 
@@ -1687,117 +1693,76 @@ class GWRMARSSVMPipeline:
         self.max_spatial_samples = max_spatial_samples
         self.n_risk_classes = n_risk_classes
         self.oof_folds = oof_folds
-
         self.gwpca = GWPCATransformer(variance_threshold, random_state=random_state)
-        self.gwr  = GWRModel()
+        self.gwr = GWRModel()
         self.mars = MARSModeL(random_state=random_state)
-        self.svm  = SVMModel(C=10, gamma=0.1)
+        self.svm = SVMModel(C=10, gamma=0.1)
         self._svm_input_dim = None
-        self._has_hinge = None
-
-    # ---- stages ----------------------------------------------------------
-    def _stage1(self, coords, X):
-        # GWR operates in GWPCA space to avoid singular local systems.
-        X_pca = self.gwpca.transform(coords, X)
-        beta = self.gwr.local_coefficients_at(coords, X_pca)
-        p    = np.clip(self.gwr.predict_at(coords, X_pca), 0.0, 1.0)
-        return beta, p
-
-    def _stage2(self, X):
-        p     = np.clip(self.mars.predict_proba(X)[:, 1], 0.0, 1.0)
-        hinge = self.mars.transform(X)
-        return hinge, p
 
     @staticmethod
-    def _assemble(X, hinge, beta, p_gwr, p_mars):
-        parts = [X, beta, p_gwr[:, None], p_mars[:, None]]
-        if hinge is not None:
-            parts.insert(1, hinge)    # hinge features sit right after raw X
-        return np.hstack(parts)
+    def _assemble(X_pca, p_gwr, p_mars):
+        return np.column_stack([X_pca, _logit(p_gwr), _logit(p_mars)])
 
     def _compose(self, coords, X):
-        beta, p_gwr   = self._stage1(coords, X)
-        hinge, p_mars = self._stage2(X)
-        return self._assemble(X, hinge, beta, p_gwr, p_mars)
+        X_pca = self.gwpca.transform(coords, X)
+        return self._assemble(X_pca,
+                              self.gwr.predict_at(coords, X_pca),
+                              self.mars.predict_proba(X)[:, 1])
 
-    def _oof_stage_features(self, coords, X, X_pca, y):
-        """Spatial-block out-of-fold beta / p_gwr / p_mars for the training set."""
-        n = len(y)
-        groups = _block_groups(coords)
-        k = int(self.oof_folds)
-        beta = np.zeros((n, X_pca.shape[1]))
-        p_gwr = np.zeros(n)
-        p_mars = np.zeros(n)
-        cv = StratifiedGroupKFold(n_splits=k, shuffle=True,
+    def _oof_stage_probs(self, coords, X, X_pca, y, groups):
+        """Spatial-block out-of-fold p_gwr and p_mars."""
+        out = np.zeros((len(y), 2))
+        cv = StratifiedGroupKFold(n_splits=self.oof_folds, shuffle=True,
                                   random_state=self.random_state)
-        for f, (tr, te) in enumerate(cv.split(X, y, groups), 1):
-            logger.info(f"[m5] OOF fold {f}/{k}: fit on {len(tr)}, "
-                        f"features for {len(te)} held-out-block samples")
+        for tr, te in cv.split(X, y, groups):
             sub = _stratified_subsample(y[tr], self.max_spatial_samples,
                                         self.random_state)
             gwr = GWRModel()
             gwr.fit(coords[tr][sub], X_pca[tr][sub], y[tr][sub].astype(float))
-            mars = MARSModeL(random_state=self.random_state)
+            mars = MARSModeL(random_state=self.random_state,
+                             penalty=self.mars.penalty,
+                             max_terms=self.mars.max_terms, tune=False)
             mars.fit(X[tr], y[tr].astype(float))
-            beta[te] = gwr.local_coefficients_at(coords[te], X_pca[te])
-            p_gwr[te] = np.clip(gwr.predict_at(coords[te], X_pca[te]), 0.0, 1.0)
-            p_mars[te] = np.clip(mars.predict_proba(X[te])[:, 1], 0.0, 1.0)
-        return beta, p_gwr, p_mars
+            out[te, 0] = gwr.predict_at(coords[te], X_pca[te])
+            out[te, 1] = mars.predict_proba(X[te])[:, 1]
+        return out[:, 0], out[:, 1]
 
-    # ---- fit / predict ---------------------------------------------------
     def fit(self, coords, X, y):
         coords = np.asarray(coords, dtype=float)
-        X      = np.asarray(X, dtype=float)
-        y      = np.asarray(y, dtype=int)
+        X = np.asarray(X, dtype=float)
+        y = np.asarray(y, dtype=int)
+        groups = _block_groups(coords)
 
-        # Stage 0: GWPCA on the full training set.
         X_pca = self.gwpca.fit_transform(coords, X)
-        logger.info(f"[m5] Stage 0 GWPCA -> {self.gwpca.n_components_} components "
-                    f"(local var: {self.gwpca.local_variance_explained_:.2%})")
-
         sub = _stratified_subsample(y, self.max_spatial_samples, self.random_state)
-        logger.info(f"[m5] Stage 1 GWR fit on {len(sub)} / {len(y)} samples "
-                    f"in GWPCA space")
         self.gwr.fit(coords[sub], X_pca[sub], y[sub].astype(float))
+        self.mars.fit(X, y.astype(float), groups=groups)
 
-        logger.info(f"[m5] Stage 2 MARS fit on {len(y)} raw samples")
-        self.mars.fit(X, y.astype(float))
-
-        logger.info(f"[m5] Stage 3 assembling SVM design matrix from "
-                    f"{self.oof_folds}-fold spatial out-of-fold stage features")
-        beta, p_gwr, p_mars = self._oof_stage_features(coords, X, X_pca, y)
-        Z = self._assemble(X, self.mars.transform(X), beta, p_gwr, p_mars)
+        p_gwr, p_mars = self._oof_stage_probs(coords, X, X_pca, y, groups)
+        Z = self._assemble(X_pca, p_gwr, p_mars)
         self._svm_input_dim = Z.shape[1]
-        self._has_hinge = (self.mars.transform(X[:1]) is not None)
-        logger.info(
-            f"[m5] SVM input dim: {Z.shape[1]} "
-            f"(raw X={X.shape[1]}, "
-            f"hinge={'yes' if self._has_hinge else 'no (MARS backend opaque)'}, "
-            f"beta={X_pca.shape[1]}, + p_gwr + p_mars)"
-        )
-        self.svm.fit(Z, y, tune_hyperparams=True, groups=_block_groups(coords))
+        self.svm.fit(Z, y, tune_hyperparams=True, groups=groups)
+
+        # training flood rate: used for a rank-based decision rule at predict time
+        self.flood_rate_ = float(y.mean())
         return self
 
+    
     def predict_proba(self, coords, X):
         Z = self._compose(np.asarray(coords, dtype=float),
                           np.asarray(X, dtype=float))
-        if self._svm_input_dim is not None and Z.shape[1] != self._svm_input_dim:
-            raise RuntimeError(
-                f"SVM input dim mismatch: fit={self._svm_input_dim}, "
-                f"predict={Z.shape[1]} — did a stage change after fit()?")
         return self.svm.predict_proba(Z)[:, 1]
 
-    def predict(self, coords, X, threshold=0.5):
-        return (self.predict_proba(coords, X) >= threshold).astype(int)
+    def predict(self, coords, X):
+        p = self.predict_proba(coords, X)
+        return (p >= np.quantile(p, 1 - self.flood_rate_)).astype(int)
 
     def classify_risk(self, proba):
         proba = np.clip(np.asarray(proba, dtype=float), 0, 1)
         edges = np.linspace(0, 1, self.n_risk_classes + 1)
-        idx   = np.clip(np.digitize(proba, edges[1:-1]),
-                        0, self.n_risk_classes - 1)
+        idx = np.clip(np.digitize(proba, edges[1:-1]), 0, self.n_risk_classes - 1)
         if self.n_risk_classes == 6:
-            names = ["Very Low", "Low", "Moderate",
-                     "High", "Very High", "Extreme"]
+            names = ["Very Low", "Low", "Moderate", "High", "Very High", "Extreme"]
         elif self.n_risk_classes == 4:
             names = ["Low", "Medium", "High", "Very High"]
         else:
@@ -1809,16 +1774,15 @@ class GWRMARSSVMPipeline:
             "stages": ["gwpca", "gwr", "mars", "svm"],
             "n_risk_classes": self.n_risk_classes,
             "gwpca_components": self.gwpca.n_components_,
-            "svm_input_dim":  self._svm_input_dim,
-            "has_hinge_features": self._has_hinge,
-            "stage_features": "spatial_block_out_of_fold",
+            "svm_input_dim": self._svm_input_dim,
+            "stage_features": "gwpca_scores + spatial_block_oof_logits",
             "oof_folds": self.oof_folds,
-            "gwr":  self.gwr.get_summary(),
+            "gwr": self.gwr.get_summary(),
             "mars": self.mars.get_summary(),
-            "svm":  self.svm.get_summary(),
+            "svm": self.svm.get_summary(),
         }
 
-
+    
 class MGWRBenchmarkModel:
     """
     Model 6: GWPCA scores -> MGWR (standalone benchmark).
@@ -1849,9 +1813,6 @@ class MGWRBenchmarkModel:
         y = np.asarray(y)
 
         X_pca = self.gwpca.fit_transform(coords, X)
-        logger.info(f"[m6] GWPCA -> {self.gwpca.n_components_} components "
-                    f"(local var: {self.gwpca.local_variance_explained_:.2%})")
-
         idx = _stratified_subsample(y, self.max_spatial_samples, self.random_state)
         self.mgwr.fit(coords[idx], X_pca[idx], y[idx].astype(float))
 
@@ -1876,15 +1837,14 @@ class MGWRBenchmarkModel:
                 "true_mgwr": self.mgwr._fallback_used is None,
                 "mgwr": self.mgwr.get_summary()}
 
-    
 
 MODEL_CLASSES = [
-    GWPCASVMModel,
-    GWRMGWRModel,
-    GWPCAMARSModel,
-    SpatialStackingModel,
+    # GWPCASVMModel,
+    # GWRMGWRModel,
+    # GWPCAMARSModel,
+    # SpatialStackingModel,
     GWRMARSSVMPipeline,
-    MGWRBenchmarkModel,
+    # MGWRBenchmarkModel,
 ]
 
 
@@ -1936,7 +1896,6 @@ def train_model_suite(df: pd.DataFrame,
             raise ValueError(f"Unknown categories {sorted(unknown)}; "
                              f"available: {sorted(categories)}")
         categories = {k: v for k, v in categories.items() if k in run_categories}
-        logger.info(f"Running only categories: {list(categories)}")
 
     need = [*feature_cols, *coord_cols, label_col]
 
@@ -1981,7 +1940,11 @@ def train_model_suite(df: pd.DataFrame,
                 model = cls(random_state=seed, max_spatial_samples=max_spatial_samples)
                 model.fit(ctr, Xtr, ytr)
                 proba = np.clip(model.predict_proba(cte, Xte), 0, 1)
-                pred = (proba >= 0.5).astype(int)
+                if hasattr(model, "flood_rate_"):
+                    # rank-based rule: flag the top flood_rate_ share of test pixels
+                    pred = proba >= np.quantile(proba, 1 - model.flood_rate_)
+                else:
+                    pred = proba >= getattr(model, "threshold_", 0.5)
                 m = ModelEvaluator.evaluate(yte, pred, proba)
                 joblib.dump(model, cat_dir / f"{cls.name}.pkl")
                 with open(cat_dir / f"{cls.name}_summary.json", "w") as f:
@@ -1999,3 +1962,4 @@ def train_model_suite(df: pd.DataFrame,
     out_dir.mkdir(parents=True, exist_ok=True)
     results.to_csv(out_dir / "suite_model_comparison.csv", index=False)
     return results
+

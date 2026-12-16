@@ -23,8 +23,9 @@ MODEL_LABELS = {
     "m3_gwpca_mars": "m3 GWPCA-MARS",
     "m4_stacking_all": "m4 Stacking",
     "m5_gwr_mars_svm_pipeline": "m5 GWR-MARS-SVM",
+    "m6_mgwr": "m6 MGWR (benchmark)",
 }
-COLORS = ["#8c8c8c", "#2a9d8f", "#e9c46a", "#264653", "#e76f51"]
+COLORS = ["#8c8c8c", "#2a9d8f", "#e9c46a", "#264653", "#e76f51", "#7b5ea7"]
 
 
 def load(path: Path) -> pd.DataFrame:
@@ -33,7 +34,8 @@ def load(path: Path) -> pd.DataFrame:
         df = pd.read_csv(path)
         df.columns = [c.strip().lower() for c in df.columns]
         ev = next(c for c in ("event", "category") if c in df.columns)
-        df = df.rename(columns={ev: "event", "f1-score": "f1", "f1_score": "f1"})
+        df = df.rename(columns={ev: "event", "f1-score": "f1", "f1_score": "f1",
+                        "roc_auc": "auc"})
         return df
     rows = []
     for line in path.read_text().splitlines():

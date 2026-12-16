@@ -23,6 +23,7 @@ TOPOGRAPHIC = {
 
 HYDROLOGICAL = {
     "distance_to_river": BASE_DIR / "HYDROLOGICAL DATAS/qgis/Zamboanga_Distance_to_river_1.tiff",
+    "distance_to_shore": BASE_DIR / "HYDROLOGICAL DATAS/qgis/Zamboanga_Distance_to_Shore.tif",
     "drainage_density": BASE_DIR / "HYDROLOGICAL DATAS/qgis/Zamboanga_Drainage_Density_1.tif",
     "river_network": BASE_DIR / "HYDROLOGICAL DATAS/spatialdata/ZC_RiverCreeksnew.shp",
     "watersheds": BASE_DIR / "HYDROLOGICAL DATAS/spatialdata/Watershed_Areas.shp",
@@ -32,6 +33,7 @@ HYDROLOGICAL = {
 
 HYDROLOGICAL_RASTERS = {
     "distance_to_river": HYDROLOGICAL["distance_to_river"],
+    "distance_to_shore": HYDROLOGICAL["distance_to_shore"],
     "drainage_density": HYDROLOGICAL["drainage_density"],
 }
 
@@ -40,6 +42,23 @@ CLIMATIC = {
     "gpm": BASE_DIR / "CLIMATIC DATAS/Zamboanga_GPM_V07_2021_2026.tif",
     "chirps_daily": BASE_DIR / "CLIMATIC DATAS/Zamboonga_CHIRPS_Daily_2021_2026.csv",
     "gpm_daily": BASE_DIR / "CLIMATIC DATAS/Zamboonga_GPM_V07_Daily_2021_2026.csv",
+}
+
+INFRA_LAYERS = {
+    "flood_structure": dict(
+        filename="INFRA-DATA - Flood and Drainage.csv",
+        coord_col="LOCATION",
+        date_col="ACTUAL COMPLETION DATE",
+        name_col="PROJECT DESCRIPTION",
+        exclude="Shoreline|Slope Protection",   # not river or drainage works
+    ),
+    "road_project": dict(
+        filename="Zamboanga_City_Road_Projects_2021_2025.csv",
+        coord_col="Map Coordinates",
+        date_col="Actual Completion Date",
+        name_col="Project Name",
+        exclude=None,
+    ),
 }
 
 # Event rainfall is DERIVED from the CHIRPS / GPM IMERG daily series (see
@@ -105,11 +124,11 @@ SAR_REGISTERED = {
     #     "ndfi":      REGISTERED_SAR_DIR / "jun_2024_ndfi_registered.tif",
     #     "diff_db":   REGISTERED_SAR_DIR / "jun_2024_diff_db_registered.tif",
     # },
-    "jul_2024": {
-        "flood_map": REGISTERED_SAR_DIR / "jul_2024_flood_map_registered.tif",
-        "ndfi":      REGISTERED_SAR_DIR / "jul_2024_ndfi_registered.tif",
-        "diff_db":   REGISTERED_SAR_DIR / "jul_2024_diff_db_registered.tif",
-    },
+    # "jul_2024": {
+    #     "flood_map": REGISTERED_SAR_DIR / "jul_2024_flood_map_registered.tif",
+    #     "ndfi":      REGISTERED_SAR_DIR / "jul_2024_ndfi_registered.tif",
+    #     "diff_db":   REGISTERED_SAR_DIR / "jul_2024_diff_db_registered.tif",
+    # },
 }
 
 FLOOD_EVENTS = {
@@ -131,15 +150,15 @@ FLOOD_EVENTS = {
         "days_before": 11,
         "days_after": 1,
     },
-    "jul_2024": {
-        "name": "July 12, 2024 (Habagat)",
-        "date": datetime(2024, 7, 12),
-        "sar_key": "jul_2024",
-        "pre_date": datetime(2024, 7, 5),
-        "post_date": datetime(2024, 7, 17),
-        "days_before": 7,
-        "days_after": 5,
-    },
+    # "jul_2024": {
+    #     "name": "July 12, 2024 (Habagat)",
+    #     "date": datetime(2024, 7, 12),
+    #     "sar_key": "jul_2024",
+    #     "pre_date": datetime(2024, 7, 5),
+    #     "post_date": datetime(2024, 7, 17),
+    #     "days_before": 7,
+    #     "days_after": 5,
+    # },
 }
 
 AVAILABLE_EVENTS = list(FLOOD_EVENTS.keys())
@@ -213,6 +232,7 @@ RAW_FEATURES_TO_EXTRACT = [
     "hand",
     "flow_accumulation",
     "distance_to_river",
+    "distance_to_shore",
     # "drainage_density",
     "chirps",
     "gpm",

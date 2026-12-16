@@ -1,3 +1,4 @@
+
 """
 Registry for the run_suite.py models: outputs/phase3/<category>/<model>.pkl
 
@@ -99,10 +100,11 @@ def available_events() -> Dict[str, List[str]]:
     return out
 
 
+
 def predict_proba(model, coords, X, batch: int = 10000) -> np.ndarray:
-    """Flood probability per row; batched to keep GWR distance matrices small."""
     coords = np.asarray(coords, dtype=float)
     X = np.asarray(X, dtype=float)
+    # loop chunks if called by batch endpoint 
     parts = [
         model.predict_proba(coords[i:i + batch], X[i:i + batch])
         for i in range(0, len(X), batch)

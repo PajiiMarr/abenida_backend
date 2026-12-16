@@ -1,10 +1,10 @@
 {
   "meta_weights": {
-    "svm": 5.2859,
-    "mars": 0.4258,
-    "gwr": 0.9581,
-    "mgwr": 1.0776,
-    "gwpca_lr": 2.0606
+    "svm": -0.3784,
+    "mars": 0.968,
+    "gwr": 0.6901,
+    "mgwr": 0.8233,
+    "gwpca_lr": 1.3784
   },
-  "gwpca_components": 7
+  "gwpca_components": 8
 }

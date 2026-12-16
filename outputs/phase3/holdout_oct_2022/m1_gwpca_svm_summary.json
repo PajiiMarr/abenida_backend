@@ -1,10 +1,8 @@
 {
-  "n_components": 8,
-  "local_variance_explained": 0.9884388436603156,
   "svm": {
     "best_params": {
-      "C": 0.05640235089380089,
-      "gamma": 0.036227728503845466
+      "C": 0.4589904473137836,
+      "gamma": 0.15834287216309548
     },
     "kernel": "rbf",
     "calibrated": true,
@@ -15,7 +13,7 @@
       "cv_folds": 5,
       "cv_scheme": "spatial_block",
       "tune_samples": 5000,
-      "cv_auc": 0.6519731474126675
+      "cv_auc": 0.6987503293895369
     }
   }
 }

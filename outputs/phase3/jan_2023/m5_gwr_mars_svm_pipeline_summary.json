@@ -7,17 +7,16 @@
   ],
   "n_risk_classes": 6,
   "gwpca_components": 8,
-  "svm_input_dim": 58,
-  "has_hinge_features": true,
-  "stage_features": "spatial_block_out_of_fold",
+  "svm_input_dim": 10,
+  "stage_features": "gwpca_scores + spatial_block_oof_logits",
   "oof_folds": 5,
   "gwr": {
-    "bandwidth": 128.0,
+    "bandwidth": 99.0,
     "kernel": "bisquare",
     "fixed": false,
-    "r2": 0.4404544484495321,
+    "r2": 0.6725048906174635,
     "r2_adj": null,
-    "aicc": 2417.4266970635417,
+    "aicc": 1760.1622017291513,
     "n": 2000,
     "k": 9
   },
@@ -27,13 +26,13 @@
     "max_degree": 2,
     "degree_used": 2,
     "is_true_mars": true,
-    "max_terms": 21,
-    "penalty": 3.0
+    "max_terms": 11,
+    "penalty": 2.0
   },
   "svm": {
     "best_params": {
-      "C": 0.12557891911649036,
-      "gamma": 0.0023177904870311608
+      "C": 0.01188116615393253,
+      "gamma": 0.05157733229761772
     },
     "kernel": "rbf",
     "calibrated": true,
@@ -44,7 +43,7 @@
       "cv_folds": 5,
       "cv_scheme": "spatial_block",
       "tune_samples": 5000,
-      "cv_auc": 0.6637739024341606
+      "cv_auc": 0.7248199693138684
     }
   }
 }

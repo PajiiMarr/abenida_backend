@@ -1,17 +1,17 @@
 {
   "gwpca_components": 8,
   "gwr": {
-    "bandwidth": 165.0,
+    "bandwidth": 217.0,
     "kernel": "bisquare",
     "fixed": false,
-    "r2": 0.356369893768989,
+    "r2": 0.3574394939468464,
     "r2_adj": null,
-    "aicc": 2532.173769015554,
+    "aicc": 2361.7712960405993,
     "n": 2000,
     "k": 9
   },
   "mgwr": {
-    "r2": 0.4906881219526257,
+    "r2": 0.5514256379829735,
     "r2_adj": null,
     "aicc": null,
     "n": 2000,
@@ -20,18 +20,18 @@
     "prediction_method": "numpy_multiscale_backfit",
     "bandwidths": [
       20.0,
+      900.0,
+      560.0,
+      360.0,
+      900.0,
       1980.0,
       1980.0,
       1980.0,
-      1980.0,
-      1980.0,
-      640.0,
-      1980.0,
-      1980.0
+      560.0
     ],
     "bandwidths_min": 20.0,
     "bandwidths_max": 1980.0,
     "n_bandwidths": 9,
-    "n_iter": 4
+    "n_iter": 6
   }
 }

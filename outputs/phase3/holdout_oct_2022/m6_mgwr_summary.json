@@ -3,7 +3,7 @@
   "fallback_used": null,
   "true_mgwr": true,
   "mgwr": {
-    "r2": 0.49068812199951284,
+    "r2": 0.551425638214617,
     "r2_adj": null,
     "aicc": null,
     "n": 2000,
@@ -12,18 +12,18 @@
     "prediction_method": "numpy_multiscale_backfit",
     "bandwidths": [
       20.0,
+      900.0,
+      560.0,
+      360.0,
+      900.0,
       1980.0,
       1980.0,
       1980.0,
-      1980.0,
-      1980.0,
-      640.0,
-      1980.0,
-      1980.0
+      560.0
     ],
     "bandwidths_min": 20.0,
     "bandwidths_max": 1980.0,
     "n_bandwidths": 9,
-    "n_iter": 4
+    "n_iter": 6
   }
 }

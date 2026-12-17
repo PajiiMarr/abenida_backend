@@ -23,6 +23,8 @@ def _fetch_climatic_data():
     files = {
         "Zamboonga_CHIRPS_Daily_2021_2026.csv": "Zamboonga_CHIRPS_Daily_2021_2026.csv",
         "Zamboonga_GPM_V07_Daily_2021_2026.csv": "Zamboonga_GPM_V07_Daily_2021_2026.csv",
+        "INFRA_DATA/INFRA-DATA - Flood and Drainage.csv":
+        "INFRA-DATA - Flood and Drainage.csv",
     }
     for local_name, blob_name in files.items():
         dest = folder / local_name
@@ -366,7 +368,7 @@ def _feature_attributions(model, coords, x, names, top_k: int = 5):
 # ---------- Raster generation ----------
 def _build_susceptibility(model: str, event: str) -> Tuple[np.ndarray, List[float], Path, Path]:
     mdl = _load(event, model)
-    raster, meta = predict_full_raster(mdl, suite_features())
+    raster, meta = predict_full_raster(mdl, suite_features(), event)
 
     event_dir = PHASE3_DIR / event
     out_proba = event_dir / f"susceptibility_{model}.tif"

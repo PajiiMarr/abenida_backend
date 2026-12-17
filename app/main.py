@@ -13,6 +13,10 @@ import os
 import urllib.parse
 import urllib.request
 
+import io, tarfile
+from azure.storage.blob import BlobClient
+
+
 def _fetch_climatic_data():
     sas = os.environ.get("BLOB_SAS_URL", "")
     if not sas:
@@ -39,6 +43,42 @@ def _fetch_climatic_data():
             print(f"[fetch] could not get '{blob_name}': {e}", flush=True)
 
 _fetch_climatic_data()
+
+import io, tarfile
+from azure.storage.blob import BlobClient
+
+def _persist_blob():
+    base, sas = os.environ["BLOB_SAS_URL"].split("?", 1)
+    return BlobClient.from_blob_url(f"{base}/persist/outputs.tgz?{sas}")
+
+def restore_outputs():
+    if not os.environ.get("BLOB_SAS_URL"):
+        return
+    try:
+        data = _persist_blob().download_blob().readall()
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            t.extractall(".")
+        print("[persist] restored outputs from blob", flush=True)
+    except Exception as e:
+        print(f"[persist] nothing restored: {e}", flush=True)
+
+def save_outputs():
+    if not os.environ.get("BLOB_SAS_URL"):
+        return
+    def keep(ti):
+        n = ti.name
+        return None if (n.endswith(".tif") or "/aligned" in n) else ti
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for d in ("outputs/phase2", "outputs/phase3"):
+            if Path(d).exists():
+                t.add(d, filter=keep)
+    buf.seek(0)
+    _persist_blob().upload_blob(buf, overwrite=True)
+
+restore_outputs()
+
+
 import secrets
 import subprocess
 import sys
@@ -410,6 +450,17 @@ def _visible_events() -> Dict[str, List[str]]:
     return {e: m for e, m in (available_events() or {}).items() if e not in hidden}
 
 
+def _ensure_incoming(event: str) -> Path:
+    d = Path(f"./data/incoming/{event}")
+    d.mkdir(parents=True, exist_ok=True)
+    base, sas = BLOB_SAS_URL.split("?", 1)
+    for n in ("flood_map.tif", "diff_db.tif", "ndfi.tif"):
+        p = d / n
+        if not p.exists():
+            urllib.request.urlretrieve(f"{base}/events/{event}/{n}?{sas}", p)
+    return d
+
+
 def _raster_is_stale(event: str, model_id: str) -> bool:
     # Missing, or older than the model file it was built from
     tif = PHASE3_DIR / event / f"susceptibility_{model_id}.tif"
@@ -420,14 +471,13 @@ def _raster_is_stale(event: str, model_id: str) -> bool:
 
 
 def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
-                            new_ndfi_path: str, event_name: str, event_date: str):
+                            new_ndfi_path: str, event_name: str, event_date: str,
+                            only_steps: Optional[set] = None):
     with _RETRAIN_LOCK:
         _RETRAIN_STATUS[event_name] = "running"
         _RETRAIN_LOGS[event_name] = ["[System] Starting retraining pipeline..."]
         logger.info(f"Starting retraining for event: {event_name}")
 
-        # Register first, so every subprocess (and later API requests)
-        # knows the event. Must persist to disk; see config.py.
         try:
             register_dynamic_event(event_name, event_date)
             _RETRAIN_LOGS[event_name].append(
@@ -444,6 +494,7 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
             "DYNAMIC_EVENT_NAME": event_name,
             "DYNAMIC_EVENT_DATE": event_date,
             "SUITE_NEW_EVENT": event_name,
+            "SUITE_SKIP_OVERALL": "1" if only_steps else "0",
             "PYTHONUNBUFFERED": "1",
         }
 
@@ -457,6 +508,8 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
 
         try:
             for step_num, step_cmd in steps:
+                if only_steps and step_num not in only_steps:
+                    continue
                 label = step_cmd[1] if step_cmd[0] == "-m" else step_cmd[0]
                 _RETRAIN_LOGS[event_name].append(
                     f"\n--- Running Step {step_num}/3: {label} ---"
@@ -479,7 +532,6 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
             _RETRAIN_LOGS[event_name].append("\n[System] Regenerating rasters...")
             _RETRAIN_STATUS[event_name] = "Regenerating rasters..."
 
-            # The whole suite was retrained, so rebuild every event/model
             failed = []
             for ev in dict.fromkeys([event_name, "overall"]):
                 try:
@@ -494,6 +546,12 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
                         f"[Warn] Raster skipped for {ev}/{DEFAULT_MODEL}: {e}"
                     )
 
+            try:
+                save_outputs()
+                _RETRAIN_LOGS[event_name].append("[System] Outputs backed up to blob")
+            except Exception as e:
+                _RETRAIN_LOGS[event_name].append(f"[Warn] Backup failed: {e}")
+
             _RETRAIN_LOGS[event_name].append(
                 "\n[System] Retraining complete!"
                 + (f" (rasters pending: {', '.join(failed)})" if failed else "")
@@ -505,6 +563,7 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
             logger.error(f"Error during retraining: {e}")
             _RETRAIN_STATUS[event_name] = f"Failed: {str(e)}"
             _RETRAIN_LOGS[event_name].append(f"\n[Error] {e}")
+
 
 def _dataset_rows() -> int:
     # Row count of full_dataset_engineered.csv (header excluded)
@@ -820,6 +879,7 @@ async def upload_flood_event(
 
 @app.post("/api/predict/point")
 async def predict_point(req: PredictPointRequest):
+    logger.info("NaN guard v2 active")   # first line of predict_batch and predict_point
     model_id = _resolve(req.event, req.model)
     model = _load(req.event, model_id)
     names = suite_features()
@@ -860,6 +920,10 @@ async def predict_point(req: PredictPointRequest):
         except Exception as e:
             raise HTTPException(422, f"Could not build feature vector at point: {e}")
 
+        if not np.isfinite(x).all():
+            bad = [names[j] for j in np.where(~np.isfinite(x[0]))[0][:5]]
+            raise HTTPException(422, f"Non-finite features at point: {bad}")
+
     try:
         proba = float(predict_proba(model, coords, x)[0])
     except Exception as e:
@@ -893,6 +957,7 @@ async def predict_point(req: PredictPointRequest):
 
 @app.post("/api/predict/batch")
 async def predict_batch(req: PredictBatchRequest):
+    logger.info("NaN guard v2 active")
     model_id = _resolve(req.event, req.model)
     model = _load(req.event, model_id)
     names = suite_features()
@@ -914,7 +979,14 @@ async def predict_batch(req: PredictBatchRequest):
             if kind is not None:
                 special[i] = _special_payload(kind, note, req.event, model_id)
                 continue
-            rows.append(_vector_from_raw(raw, names).ravel())
+
+            vec = _vector_from_raw(raw, names).ravel()
+            bad = ~np.isfinite(vec)
+            if bad.any():
+                missing = [names[j] for j in np.where(bad)[0][:5]]
+                raise ValueError(f"non-finite features: {missing}")
+
+            rows.append(vec)
             crd.append((r, c))
             row_idx.append(i)
         except Exception as e:
@@ -977,7 +1049,6 @@ async def predict_batch(req: PredictBatchRequest):
         "n_failed": len(errors),
         "results": results,
     }
-
 
 @app.post(
     "/api/generate_susceptibility",
@@ -1120,6 +1191,76 @@ async def get_raster(event: str, model: str):
         media_type="image/tiff",
         headers={"X-Risk-Breaks": ",".join(f"{b:.6f}" for b in breaks)},
     )
+    
+    
+@app.post("/api/events/rebuild/{event}", dependencies=[Depends(require_key)])
+def rebuild_event(event: str, event_date: str):   # e.g. ?event_date=2024-07-12
+    try:
+        safe_event(event)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+    register_dynamic_event(event, event_date)
+    with _RASTER_LOCK:
+        _build_susceptibility(DEFAULT_MODEL, event)
+
+    try:
+        save_outputs()
+    except Exception as e:
+        logger.warning(f"Backup failed after rebuild: {e}")
+
+    return {"event": event, "status": "rebuilt"}
+
+
+@app.post("/api/events/retrain/{event}", dependencies=[Depends(require_key)])
+async def retrain_event(event: str, background_tasks: BackgroundTasks,
+                        event_date: str, steps: str = "3"):
+    try:
+        safe_event(event)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+    try:
+        step_set = {int(s) for s in steps.split(",")}
+        if not step_set <= {1, 2, 3}:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "steps must be a comma list of 1, 2, 3")
+
+    try:
+        d = await run_in_threadpool(_ensure_incoming, event)
+    except Exception as e:
+        raise HTTPException(404, f"Event files not found in blob: {e}")
+
+    _RETRAIN_STATUS[event] = "queued"
+    _RETRAIN_LOGS[event] = []
+    background_tasks.add_task(
+        run_retraining_pipeline,
+        str(d / "flood_map.tif"), str(d / "diff_db.tif"), str(d / "ndfi.tif"),
+        event, event_date, step_set,
+    )
+    return {"event": event, "status": "queued", "steps": sorted(step_set)}
+
+
+@app.post("/api/admin/backup", dependencies=[Depends(require_key)])
+def backup_outputs():
+    save_outputs()
+    return {"status": "saved"}
+
+@app.on_event("startup")
+def _register_saved_events():
+    if not supabase:
+        return
+    try:
+        rows = supabase.table("flood_events").select("month,year,day").execute().data or []
+        for r in rows:
+            name = f"{MONTH_ABBR[r['month'] - 1]}_{r['year']}"
+            if name not in FLOOD_EVENTS:
+                register_dynamic_event(
+                    name, date_cls(r["year"], r["month"], r["day"]).isoformat()
+                )
+    except Exception as e:
+        logger.warning(f"Could not register saved events: {e}")
 
 
 if __name__ == "__main__":

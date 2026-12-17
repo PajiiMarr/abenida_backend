@@ -1,8 +1,8 @@
 {
   "svm": {
     "best_params": {
-      "C": 0.4589904473137836,
-      "gamma": 0.15834287216309548
+      "C": 0.06157525457050766,
+      "gamma": 0.2883648348886906
     },
     "kernel": "rbf",
     "calibrated": true,
@@ -13,7 +13,7 @@
       "cv_folds": 5,
       "cv_scheme": "spatial_block",
       "tune_samples": 5000,
-      "cv_auc": 0.6987503293895369
+      "cv_auc": 0.744150518780387
     }
   }
 }

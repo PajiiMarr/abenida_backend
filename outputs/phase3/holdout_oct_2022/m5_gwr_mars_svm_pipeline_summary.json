@@ -11,12 +11,12 @@
   "stage_features": "gwpca_scores + spatial_block_oof_logits",
   "oof_folds": 5,
   "gwr": {
-    "bandwidth": 135.0,
+    "bandwidth": 117.0,
     "kernel": "bisquare",
     "fixed": false,
-    "r2": 0.5765970596246464,
+    "r2": 0.5969607414456581,
     "r2_adj": null,
-    "aicc": 1989.0900235171598,
+    "aicc": 2030.4338858586846,
     "n": 2000,
     "k": 9
   },
@@ -26,13 +26,13 @@
     "max_degree": 2,
     "degree_used": 2,
     "is_true_mars": true,
-    "max_terms": 31,
+    "max_terms": 11,
     "penalty": 2.0
   },
   "svm": {
     "best_params": {
-      "C": 0.010184860922801848,
-      "gamma": 0.03256088865236365
+      "C": 0.03848798578843229,
+      "gamma": 0.03388565050525089
     },
     "kernel": "rbf",
     "calibrated": true,
@@ -43,7 +43,7 @@
       "cv_folds": 5,
       "cv_scheme": "spatial_block",
       "tune_samples": 5000,
-      "cv_auc": 0.7770812341425086
+      "cv_auc": 0.7859991037226117
     }
   }
 }

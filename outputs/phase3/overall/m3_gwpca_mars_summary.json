@@ -5,7 +5,7 @@
     "max_degree": 2,
     "degree_used": 2,
     "is_true_mars": true,
-    "max_terms": 41,
-    "penalty": 3.0
+    "max_terms": 31,
+    "penalty": 10.0
   }
 }

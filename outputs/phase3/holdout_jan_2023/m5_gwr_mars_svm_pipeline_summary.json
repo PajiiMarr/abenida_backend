@@ -6,19 +6,19 @@
     "svm"
   ],
   "n_risk_classes": 6,
-  "gwpca_components": 8,
-  "svm_input_dim": 10,
+  "gwpca_components": 9,
+  "svm_input_dim": 11,
   "stage_features": "gwpca_scores + spatial_block_oof_logits",
   "oof_folds": 5,
   "gwr": {
-    "bandwidth": 180.0,
+    "bandwidth": 282.0,
     "kernel": "bisquare",
     "fixed": false,
-    "r2": 0.36048637131125305,
+    "r2": 0.2847403199460644,
     "r2_adj": null,
-    "aicc": 2450.3817119800565,
+    "aicc": 2509.5385839887585,
     "n": 2000,
-    "k": 9
+    "k": 10
   },
   "mars": {
     "model_type": "EarthBackend",
@@ -27,12 +27,12 @@
     "degree_used": 2,
     "is_true_mars": true,
     "max_terms": 11,
-    "penalty": 2.0
+    "penalty": 7.0
   },
   "svm": {
     "best_params": {
-      "C": 0.011210703933780123,
-      "gamma": 0.041057605390201354
+      "C": 0.8981543092443706,
+      "gamma": 0.0118382419218858
     },
     "kernel": "rbf",
     "calibrated": true,
@@ -43,7 +43,7 @@
       "cv_folds": 5,
       "cv_scheme": "spatial_block",
       "tune_samples": 5000,
-      "cv_auc": 0.6605252118169025
+      "cv_auc": 0.6489306115579268
     }
   }
 }

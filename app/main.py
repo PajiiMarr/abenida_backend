@@ -13,6 +13,8 @@ import os
 import urllib.parse
 import urllib.request
 
+import threading
+import time
 import io, tarfile
 from azure.storage.blob import BlobClient
 
@@ -60,19 +62,34 @@ def restore_outputs():
     except Exception as e:
         print(f"[persist] nothing restored: {e}", flush=True)
 
-def save_outputs():
+
+_SAVE_LOCK = threading.Lock()
+_LAST_SAVE = [0.0]
+
+def save_outputs(min_interval: float = 30.0):
+    """Persist outputs to blob. Debounced + serialized so read-heavy paths
+    can't trigger overlapping multi-MB chunked uploads."""
     if not os.environ.get("BLOB_SAS_URL"):
         return
-    def keep(ti):
-        n = ti.name
-        return None if (n.endswith(".tif") or "/aligned" in n) else ti
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as t:
-        for d in ("outputs/phase2", "outputs/phase3"):
-            if Path(d).exists():
-                t.add(d, filter=keep)
-    buf.seek(0)
-    _persist_blob().upload_blob(buf, overwrite=True)
+    now = time.time()
+    if now - _LAST_SAVE[0] < min_interval:
+        return
+    with _SAVE_LOCK:
+        now = time.time()
+        if now - _LAST_SAVE[0] < min_interval:
+            return
+        def keep(ti):
+            n = ti.name
+            return None if (n.endswith(".tif") or "/aligned" in n) else ti
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for d in ("outputs/phase2", "outputs/phase3"):
+                if Path(d).exists():
+                    t.add(d, filter=keep)
+        buf.seek(0)
+        _persist_blob().upload_blob(buf, overwrite=True)
+        _LAST_SAVE[0] = now
+
 
 restore_outputs()
 
@@ -80,7 +97,6 @@ restore_outputs()
 import secrets
 import subprocess
 import sys
-import threading
 import asyncio
 
 import geopandas as gpd
@@ -950,12 +966,6 @@ async def predict_point(req: PredictPointRequest):
             logger.warning(f"Feature attribution failed: {e}")
             payload["top_factors"] = []
 
-    # <-- added: persist risk_breaks changes / any side-effects from this call
-    try:
-        save_outputs()
-    except Exception as e:
-        logger.warning(f"Backup failed after predict_point: {e}")
-
     return payload
 
 
@@ -1044,12 +1054,6 @@ async def predict_batch(req: PredictBatchRequest):
         p = req.points[i]
         results[i] = {"lat": p["lat"], "lng": p["lng"], "error": msg}
 
-    # <-- added
-    try:
-        save_outputs()
-    except Exception as e:
-        logger.warning(f"Backup failed after predict_batch: {e}")
-
     return {
         "model": model_id,
         "event": req.event,
@@ -1075,7 +1079,6 @@ def generate_susceptibility(req: GenerateRasterRequest):
     except Exception as e:
         raise HTTPException(500, f"Raster prediction failed: {e}")
 
-    # <-- added: persist risk_breaks_*.json + any non-.tif artifacts
     try:
         save_outputs()
     except Exception as e:
@@ -1141,12 +1144,6 @@ async def susceptibility_at(lat: float, lng: float, model: str = DEFAULT_MODEL, 
             f"slope <= {SLOPE_MAX:.0f} deg required)"
         )
 
-    # <-- added
-    try:
-        save_outputs()
-    except Exception as e:
-        logger.warning(f"Backup failed after susceptibility_at: {e}")
-
     return payload
 
 
@@ -1185,37 +1182,16 @@ async def get_raster(event: str, model: str):
     except ValueError as e:
         raise HTTPException(422, str(e))
 
-    # Events still training are not served until their rasters are built
     if event in _hidden_events() or event in {f"holdout_{h}" for h in _hidden_events()}:
         raise HTTPException(404, f"Event '{event}' is still training")
 
     path = PHASE3_DIR / event / f"susceptibility_{model_id}.tif"
-
-    # Never rebuild mid-training: models on disk are half-written and would produce garbage
-    rebuilt = False   # <-- added
-    if (not _RETRAIN_LOCK.locked() and model_id == DEFAULT_MODEL
-            and _raster_is_stale(event, model_id)):
-        def _rebuild():
-            with _RASTER_LOCK:
-                if _raster_is_stale(event, model_id):   # another request may have built it
-                    _build_susceptibility(model_id, event)
-        try:
-            await run_in_threadpool(_rebuild)
-            rebuilt = True
-        except Exception as e:
-            if not path.exists():
-                raise HTTPException(404, f"Raster for {event}/{model_id} could not be generated: {e}")
-            logger.warning(f"Rebuild failed for {event}/{model_id}, serving existing raster: {e}")
-
     if not path.exists():
-        raise HTTPException(404, f"Raster for {event}/{model_id} not generated yet")
-
-    # <-- added: only persist if we actually regenerated the raster
-    if rebuilt:
-        try:
-            save_outputs()
-        except Exception as e:
-            logger.warning(f"Backup failed after raster rebuild: {e}")
+        raise HTTPException(
+            404,
+            f"Raster for {event}/{model_id} not generated yet — "
+            f"POST /api/generate_susceptibility first",
+        )
 
     breaks = _load_breaks(event, model_id)
     return FileResponse(
@@ -1223,8 +1199,8 @@ async def get_raster(event: str, model: str):
         media_type="image/tiff",
         headers={"X-Risk-Breaks": ",".join(f"{b:.6f}" for b in breaks)},
     )
-    
-    
+
+
 @app.post("/api/events/rebuild/{event}", dependencies=[Depends(require_key)])
 def rebuild_event(event: str, event_date: str):   # e.g. ?event_date=2024-07-12
     try:

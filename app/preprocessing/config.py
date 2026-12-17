@@ -1,8 +1,9 @@
+# backend/app/preprocessing/config.py
 import json
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from datetime import datetime
+from datetime import datetime, timedelta
 
 
 load_dotenv()
@@ -50,15 +51,15 @@ INFRA_LAYERS = {
         coord_col="LOCATION",
         date_col="ACTUAL COMPLETION DATE",
         name_col="PROJECT DESCRIPTION",
-        exclude="Shoreline|Slope Protection",   # not river or drainage works
-    ),
-    "road_project": dict(
-        filename="Zamboanga_City_Road_Projects_2021_2025.csv",
-        coord_col="Map Coordinates",
-        date_col="Actual Completion Date",
-        name_col="Project Name",
         exclude=None,
     ),
+    # "road_project": dict(
+    #     filename="Zamboanga_City_Road_Projects_2021_2025.csv",
+    #     coord_col="Map Coordinates",
+    #     date_col="Actual Completion Date",
+    #     name_col="Project Name",
+    #     exclude=None,
+    # ),
 }
 
 # Event rainfall is DERIVED from the CHIRPS / GPM IMERG daily series (see
@@ -162,50 +163,84 @@ FLOOD_EVENTS = {
 }
 
 AVAILABLE_EVENTS = list(FLOOD_EVENTS.keys())
+_BUILTIN_EVENTS = set(FLOOD_EVENTS)
 
 ACTIVE_EVENT = "oct_2022"
 
 # ---- Events added through the upload API ------------------------------------
 # Persisted so earlier uploads stay in the dataset and in the model suite
 # (AVAILABLE_EVENTS drives EVENT_KEYS in app/training/models.py).
+# File format: {"may_2026": "2026-05-12", ...}. The old list-of-names format
+# is still readable, but events without a date cannot get an infra/rainfall entry.
 DYNAMIC_EVENTS_FILE = OUTPUT_DIR / "dynamic_events.json"
 
 
-def _read_dynamic_events():
+def _read_dynamic_event_dates() -> dict:
+    """name -> ISO date string (or None when unknown)."""
     try:
-        return [str(e) for e in json.loads(DYNAMIC_EVENTS_FILE.read_text())]
+        data = json.loads(DYNAMIC_EVENTS_FILE.read_text())
     except Exception:
-        return []
+        return {}
+    if isinstance(data, dict):
+        return {str(k): (str(v) if v else None) for k, v in data.items()}
+    return {str(n): None for n in data}
 
 
-def register_dynamic_event(name: str) -> None:
-    """Persist an uploaded event so every later run includes it."""
-    names = _read_dynamic_events()
-    if name not in names:
-        names.append(name)
-        DYNAMIC_EVENTS_FILE.write_text(json.dumps(names, indent=2))
+def _read_dynamic_events():
+    return list(_read_dynamic_event_dates())
+
+
+def register_dynamic_event(name: str, date: str = None) -> None:
+    """Persist an uploaded event (with its ISO date) so every later run includes it."""
+    events = _read_dynamic_event_dates()
+    if name not in events or (date and not events[name]):
+        events[name] = date or events.get(name)
+        DYNAMIC_EVENTS_FILE.write_text(json.dumps(events, indent=2))
 
 
 def unregister_dynamic_event(name: str) -> None:
-    DYNAMIC_EVENTS_FILE.write_text(
-        json.dumps([n for n in _read_dynamic_events() if n != name], indent=2)
-    )
+    events = _read_dynamic_event_dates()
+    events.pop(name, None)
+    DYNAMIC_EVENTS_FILE.write_text(json.dumps(events, indent=2))
 
 
 DYNAMIC_EVENT_NAME = os.getenv('DYNAMIC_EVENT_NAME')   # event being processed right now
-DYNAMIC_EVENTS = _read_dynamic_events()
-if DYNAMIC_EVENT_NAME and DYNAMIC_EVENT_NAME not in DYNAMIC_EVENTS:
-    DYNAMIC_EVENTS.append(DYNAMIC_EVENT_NAME)
+DYNAMIC_EVENT_DATE = os.getenv('DYNAMIC_EVENT_DATE')   # its ISO date (YYYY-MM-DD)
 
-for _name in DYNAMIC_EVENTS:
-    if _name in FLOOD_EVENTS:      # re-upload of a built-in event keeps its entry
+_dynamic_dates = _read_dynamic_event_dates()
+if DYNAMIC_EVENT_NAME and DYNAMIC_EVENT_DATE:
+    _dynamic_dates[DYNAMIC_EVENT_NAME] = DYNAMIC_EVENT_DATE
+elif DYNAMIC_EVENT_NAME:
+    _dynamic_dates.setdefault(DYNAMIC_EVENT_NAME, None)
+
+DYNAMIC_EVENTS = list(_dynamic_dates)
+
+for _name, _iso in _dynamic_dates.items():
+    if _name in _BUILTIN_EVENTS:      # re-upload of a built-in event keeps its entry
         continue
     SAR_REGISTERED[_name] = {
         "flood_map": REGISTERED_SAR_DIR / f"{_name}_flood_map_registered.tif",
         "ndfi": REGISTERED_SAR_DIR / f"{_name}_ndfi_registered.tif",
         "diff_db": REGISTERED_SAR_DIR / f"{_name}_diff_db_registered.tif",
     }
-    AVAILABLE_EVENTS.append(_name)
+    if _name not in AVAILABLE_EVENTS:
+        AVAILABLE_EVENTS.append(_name)
+
+    # Give the event a FLOOD_EVENTS entry so infra features and rainfall can use it
+    if _iso:
+        try:
+            _d = datetime.fromisoformat(_iso)
+        except ValueError:
+            continue
+        FLOOD_EVENTS[_name] = {
+            "name": f"{_d:%B} {_d.day}, {_d.year}",
+            "date": _d,
+            "sar_key": _name,
+            "pre_date": _d - timedelta(days=7),
+            "post_date": _d + timedelta(days=5),
+            "days_before": 7,
+            "days_after": 5,
+        }
 
 if DYNAMIC_EVENT_NAME:
     ACTIVE_EVENT = DYNAMIC_EVENT_NAME

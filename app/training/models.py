@@ -1857,7 +1857,6 @@ def train_model_suite(df, feature_cols, coord_cols=("x", "y"),
                       max_spatial_samples=2000, run_categories=None,
                       split="spatial", temporal_holdout=True,
                       model_classes=None) -> pd.DataFrame:
-    classes = model_classes or MODEL_CLASSES
     """
     df must contain feature_cols, coord_cols (metric CRS, e.g. EPSG:32651),
     label_col (0/1) and event_col with values from config.AVAILABLE_EVENTS.
@@ -1869,7 +1868,9 @@ def train_model_suite(df, feature_cols, coord_cols=("x", "y"),
            other events and test on <event> (leave-one-event-out).
     run_categories: optional subset of category names to train
            (event keys, 'overall', 'holdout_<event>').
+    model_classes: optional subset of model classes (default: all).
     """
+    classes = model_classes or MODEL_CLASSES
     if event_col not in df.columns:
         raise ValueError(f"'{event_col}' column missing; per-event training needs it "
                          f"(values: {EVENT_KEYS}).")

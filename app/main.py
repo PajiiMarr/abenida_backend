@@ -619,6 +619,7 @@ async def stream_retrain_logs(event: str):
     async def log_generator():
         last_idx = 0
         last_status = None
+        ticks = 0
         while True:
             status = _RETRAIN_STATUS.get(event)
 
@@ -1081,7 +1082,8 @@ async def get_raster(event: str, model: str):
     path = PHASE3_DIR / event / f"susceptibility_{model_id}.tif"
 
     # Never rebuild mid-training: models on disk are half-written and would produce garbage
-    if not _RETRAIN_LOCK.locked() and _raster_is_stale(event, model_id):
+    if (not _RETRAIN_LOCK.locked() and model_id == DEFAULT_MODEL
+            and _raster_is_stale(event, model_id)):
         def _rebuild():
             with _RASTER_LOCK:
                 if _raster_is_stale(event, model_id):   # another request may have built it

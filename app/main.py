@@ -23,8 +23,7 @@ def _fetch_climatic_data():
     files = {
         "Zamboonga_CHIRPS_Daily_2021_2026.csv": "Zamboonga_CHIRPS_Daily_2021_2026.csv",
         "Zamboonga_GPM_V07_Daily_2021_2026.csv": "Zamboonga_GPM_V07_Daily_2021_2026.csv",
-        "INFRA_DATA/INFRA-DATA - Flood and Drainage.csv":
-        "INFRA-DATA - Flood and Drainage.csv",
+        "INFRA-DATA - Flood and Drainage.csv": "INFRA-DATA - Flood and Drainage.csv",
     }
     for local_name, blob_name in files.items():
         dest = folder / local_name

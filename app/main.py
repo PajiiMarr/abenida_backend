@@ -44,8 +44,6 @@ def _fetch_climatic_data():
 
 _fetch_climatic_data()
 
-import io, tarfile
-from azure.storage.blob import BlobClient
 
 def _persist_blob():
     base, sas = os.environ["BLOB_SAS_URL"].split("?", 1)
@@ -952,6 +950,12 @@ async def predict_point(req: PredictPointRequest):
             logger.warning(f"Feature attribution failed: {e}")
             payload["top_factors"] = []
 
+    # <-- added: persist risk_breaks changes / any side-effects from this call
+    try:
+        save_outputs()
+    except Exception as e:
+        logger.warning(f"Backup failed after predict_point: {e}")
+
     return payload
 
 
@@ -1040,6 +1044,12 @@ async def predict_batch(req: PredictBatchRequest):
         p = req.points[i]
         results[i] = {"lat": p["lat"], "lng": p["lng"], "error": msg}
 
+    # <-- added
+    try:
+        save_outputs()
+    except Exception as e:
+        logger.warning(f"Backup failed after predict_batch: {e}")
+
     return {
         "model": model_id,
         "event": req.event,
@@ -1064,6 +1074,12 @@ def generate_susceptibility(req: GenerateRasterRequest):
         raise
     except Exception as e:
         raise HTTPException(500, f"Raster prediction failed: {e}")
+
+    # <-- added: persist risk_breaks_*.json + any non-.tif artifacts
+    try:
+        save_outputs()
+    except Exception as e:
+        logger.warning(f"Backup failed after generate_susceptibility: {e}")
 
     finite = raster[np.isfinite(raster)]
     flood_able = raster[np.isfinite(raster) & (raster > OUTSIDE_VALUE)]
@@ -1124,6 +1140,13 @@ async def susceptibility_at(lat: float, lng: float, model: str = DEFAULT_MODEL, 
             f"Outside flood-able terrain (HAND {HAND_MIN:.0f}-{HAND_MAX:.0f} m and "
             f"slope <= {SLOPE_MAX:.0f} deg required)"
         )
+
+    # <-- added
+    try:
+        save_outputs()
+    except Exception as e:
+        logger.warning(f"Backup failed after susceptibility_at: {e}")
+
     return payload
 
 
@@ -1169,6 +1192,7 @@ async def get_raster(event: str, model: str):
     path = PHASE3_DIR / event / f"susceptibility_{model_id}.tif"
 
     # Never rebuild mid-training: models on disk are half-written and would produce garbage
+    rebuilt = False   # <-- added
     if (not _RETRAIN_LOCK.locked() and model_id == DEFAULT_MODEL
             and _raster_is_stale(event, model_id)):
         def _rebuild():
@@ -1177,6 +1201,7 @@ async def get_raster(event: str, model: str):
                     _build_susceptibility(model_id, event)
         try:
             await run_in_threadpool(_rebuild)
+            rebuilt = True
         except Exception as e:
             if not path.exists():
                 raise HTTPException(404, f"Raster for {event}/{model_id} could not be generated: {e}")
@@ -1184,6 +1209,13 @@ async def get_raster(event: str, model: str):
 
     if not path.exists():
         raise HTTPException(404, f"Raster for {event}/{model_id} not generated yet")
+
+    # <-- added: only persist if we actually regenerated the raster
+    if rebuilt:
+        try:
+            save_outputs()
+        except Exception as e:
+            logger.warning(f"Backup failed after raster rebuild: {e}")
 
     breaks = _load_breaks(event, model_id)
     return FileResponse(

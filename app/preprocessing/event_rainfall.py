@@ -17,7 +17,7 @@ Event rainfall index (the single column used by the pipeline):
                   (set config.RAINFALL_EVENT['metric'] to use another statistic).
 """
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -27,6 +27,23 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 PRODUCTS = ("chirps", "gpm")
+
+
+def _coerce_date(value) -> datetime:
+    """Accept datetime, date, or ISO string ('YYYY-MM-DD' / 'YYYY-MM-DDTHH:MM:SS')
+    and return a datetime. Used because FLOOD_EVENTS entries can come from
+    built-in dicts (datetime), dynamic_events.json (str), or the DB (str)."""
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        # datetime.fromisoformat handles 'YYYY-MM-DD' and 'YYYY-MM-DDTHH:MM:SS'
+        return datetime.fromisoformat(value)
+    # pandas.Timestamp / datetime.date
+    if hasattr(value, "to_pydatetime"):
+        return value.to_pydatetime()
+    if hasattr(value, "year") and hasattr(value, "month") and hasattr(value, "day"):
+        return datetime(value.year, value.month, value.day)
+    raise TypeError(f"Unsupported event date type: {type(value)!r} ({value!r})")
 
 
 class EventRainfallExtractor:
@@ -67,7 +84,7 @@ class EventRainfallExtractor:
         """Unprefixed statistics for one event, including the `rainfall_mm` index."""
         from .config import RAINFALL_EVENT
 
-        date = event_config["date"]
+        date = _coerce_date(event_config["date"])
         start = date - timedelta(days=event_config.get("days_before", 7))
         end = date + timedelta(days=event_config.get("days_after", 7))
 
@@ -83,7 +100,8 @@ class EventRainfallExtractor:
 
     def extract_event_features(self, event_config: dict) -> dict:
         """Backwards-compatible: statistics keyed '<event>_<stat>'."""
-        prefix = event_config.get("sar_key") or f"event_{event_config['date']:%Y%m%d}"
+        date = _coerce_date(event_config["date"])
+        prefix = event_config.get("sar_key") or f"event_{date:%Y%m%d}"
         return {f"{prefix}_{k}": v for k, v in self.event_stats(event_config).items()}
 
 
@@ -102,7 +120,8 @@ def get_event_rainfall_table(save_dir: Optional[Path] = None) -> pd.DataFrame:
     ext = _extractor()
     rows = []
     for key, cfg in FLOOD_EVENTS.items():
-        rows.append({"event": key, "date": cfg["date"].date(), "name": cfg.get("name", key),
+        d = _coerce_date(cfg["date"])
+        rows.append({"event": key, "date": d.date(), "name": cfg.get("name", key),
                      **ext.event_stats(cfg)})
     table = pd.DataFrame(rows)
     if save_dir is not None:

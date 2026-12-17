@@ -54,3 +54,10 @@ outputs/phase3/semivariogram_flood_label.png
 
 # Phase 3 - Model Comparison Images
 outputs/phase3/model_comparison_*.png
+
+# Phase 3 feature importance visualizations
+outputs/phase3/feature_importance_holdout_jul_2024.png
+outputs/phase3/feature_importance_jul_2024.png
+
+# Phase 3 feature importance visualizations
+outputs/phase3/feature_importance*.png

@@ -4,7 +4,7 @@ Sample aligned raw feature rasters at a lat/lng and build a model-ready vector.
 """
 
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
 import pyproj
@@ -16,6 +16,7 @@ from app.preprocessing.config import (
     RAW_FEATURES_TO_EXTRACT,
     TARGET_CRS,
 )
+from app.preprocessing.infra_runtime import infra_at_utm
 from app.models.feature_engineering import build_feature_matrix
 
 logger = logging.getLogger(__name__)
@@ -61,8 +62,8 @@ def pixel_at(lat: float, lng: float) -> Tuple[int, int]:
     return int(row), int(col)
 
 
-def sample_raw_features(lat: float, lng: float) -> Dict[str, float]:
-    """Read every aligned raw raster at the given point."""
+def sample_raw_features(lat: float, lng: float, event: str = "overall") -> Dict[str, float]:
+    """Read every aligned raw raster at the given point, plus infra features for the event."""
     x, y = _transformer.transform(lng, lat)
     out: Dict[str, float] = {}
 
@@ -88,11 +89,18 @@ def sample_raw_features(lat: float, lng: float) -> Dict[str, float]:
             else:
                 out[feat] = _training_fill(feat)
 
+    # Infra features are vector-based (not rasters), computed from project locations
+    try:
+        out.update({k: float(v) for k, v in infra_at_utm(x, y, event).items()})
+    except Exception as e:
+        logger.warning(f"Infra features unavailable at point: {e}")
+
     return out
 
 
-def build_vector_at_point(lat: float, lng: float, feature_names: List[str]) -> np.ndarray:
+def build_vector_at_point(lat: float, lng: float, feature_names: List[str],
+                          event: str = "overall") -> np.ndarray:
     """Return shape (1, n_features) float32 array in feature_names order."""
-    raw = sample_raw_features(lat, lng)
+    raw = sample_raw_features(lat, lng, event)
     vec = build_feature_matrix(raw, feature_names)  # (n_features,)
     return vec.reshape(1, -1).astype(np.float32)

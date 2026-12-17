@@ -44,6 +44,7 @@ import numpy as np
 import pandas as pd
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, UploadFile, File, Form, BackgroundTasks
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
@@ -382,10 +383,38 @@ def _build_susceptibility(model: str, event: str) -> Tuple[np.ndarray, List[floa
 
 # ---------- Retraining on new events ----------
 _RETRAIN_LOCK = threading.Lock()
+_RASTER_LOCK = threading.Lock()
 _RETRAIN_STATUS: Dict[str, str] = {}
 _RETRAIN_LOGS: Dict[str, List[str]] = {}
 
-def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_ndfi_path: str, event_name: str):
+
+def _is_finished(status: Optional[str]) -> bool:
+    return status == "done" or (status or "").startswith("Failed")
+
+
+def _hidden_events() -> set:
+    # Events whose retraining hasn't finished: hidden from the API until done
+    return {e for e, s in _RETRAIN_STATUS.items() if not _is_finished(s)}
+
+
+def _visible_events() -> Dict[str, List[str]]:
+    # available_events() minus events (and their holdouts) still being trained
+    hidden = _hidden_events()
+    hidden |= {f"holdout_{e}" for e in hidden}
+    return {e: m for e, m in (available_events() or {}).items() if e not in hidden}
+
+
+def _raster_is_stale(event: str, model_id: str) -> bool:
+    # Missing, or older than the model file it was built from
+    tif = PHASE3_DIR / event / f"susceptibility_{model_id}.tif"
+    if not tif.exists():
+        return True
+    mp = model_path(event, model_id)
+    return mp.exists() and tif.stat().st_mtime < mp.stat().st_mtime
+
+
+def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
+                            new_ndfi_path: str, event_name: str, event_date: str):
     with _RETRAIN_LOCK:
         _RETRAIN_STATUS[event_name] = "running"
         _RETRAIN_LOGS[event_name] = ["[System] Starting retraining pipeline..."]
@@ -394,6 +423,7 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_
         env = {
             **os.environ,
             "DYNAMIC_EVENT_NAME": event_name,
+            "DYNAMIC_EVENT_DATE": event_date,
             "SUITE_NEW_EVENT": event_name,
             "PYTHONUNBUFFERED": "1",
         }
@@ -428,35 +458,37 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str, new_
 
             _RETRAIN_LOGS[event_name].append("\n[System] Regenerating rasters...")
             _RETRAIN_STATUS[event_name] = "Regenerating rasters..."
-            register_dynamic_event(event_name)
+            register_dynamic_event(event_name, event_date)
 
-            # Regenerate rasters for every model that exists for this event (and overall)
-            from app.models.suite_registry import available_events as _avail
-            avail = _avail() or {}
-            for ev in (event_name, "overall"):
-                models_for_ev = avail.get(ev, [])
-                if not models_for_ev:
-                    models_for_ev = [DEFAULT_MODEL]
-                for mdl in models_for_ev:
+            # The whole suite was retrained, so rebuild every event/model
+            avail = available_events() or {}
+            failed = []
+            for ev, models_for_ev in avail.items():
+                for mdl in models_for_ev or [DEFAULT_MODEL]:
                     try:
-                        _build_susceptibility(mdl, ev)
+                        with _RASTER_LOCK:
+                            _build_susceptibility(mdl, ev)
                         _RETRAIN_LOGS[event_name].append(
                             f"[System] Raster generated: {ev}/{mdl}"
                         )
                     except Exception as e:
+                        failed.append(f"{ev}/{mdl}")
                         logger.warning(f"Could not build susceptibility for {ev}/{mdl}: {e}")
                         _RETRAIN_LOGS[event_name].append(
                             f"[Warn] Raster skipped for {ev}/{mdl}: {e}"
                         )
 
+            _RETRAIN_LOGS[event_name].append(
+                "\n[System] Retraining complete!"
+                + (f" (rasters pending: {', '.join(failed)})" if failed else "")
+            )
+            # Last: the event only becomes visible once everything is built
             _RETRAIN_STATUS[event_name] = "done"
-            _RETRAIN_LOGS[event_name].append("\n[System] Retraining complete!")
             logger.info(f"Retraining completed for {event_name}")
         except Exception as e:
             logger.error(f"Error during retraining: {e}")
             _RETRAIN_STATUS[event_name] = f"Failed: {str(e)}"
             _RETRAIN_LOGS[event_name].append(f"\n[Error] {str(e)}")
-
 
 
 def _dataset_rows() -> int:
@@ -504,10 +536,11 @@ async def get_status():
         "n_train_samples": int(len(X_train)) if X_train is not None else 0,
         "n_test_samples": int(len(X_test)) if X_test is not None else 0,
         "phase2_feature_names": len(phase2_feature_names),
-        "models_loaded": available_events(),
+        "models_loaded": _visible_events(),
         "active_feature_count": n_features,
         "sample_points_loaded": sample_points is not None,
         "dataset_rows": _dataset_rows(),
+        "training_active": _RETRAIN_LOCK.locked(),
     }
 
 @app.get("/api/models")
@@ -521,7 +554,7 @@ async def list_models(event: str = "overall", model: str = DEFAULT_MODEL):
         safe_event(event)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    events = available_events()
+    events = _visible_events()
     return {
         "models": MODELS,
         "default_model": DEFAULT_MODEL,
@@ -548,7 +581,7 @@ def _records(df: pd.DataFrame) -> List[dict]:
 
 @app.get("/api/events/models")
 async def list_event_models():
-    events = available_events()
+    events = _visible_events()
     if not events:
         return {"events": []}
 
@@ -585,17 +618,26 @@ async def stream_retrain_logs(event: str):
 
     async def log_generator():
         last_idx = 0
+        last_status = None
         while True:
-            if event in _RETRAIN_LOGS:
-                current_logs = _RETRAIN_LOGS[event]
-                if last_idx < len(current_logs):
-                    for log_line in current_logs[last_idx:]:
-                        yield f"data: {json.dumps({'log': log_line})}\n\n"
-                    last_idx = len(current_logs)
+            status = _RETRAIN_STATUS.get(event)
 
-            status = _RETRAIN_STATUS.get(event, "unknown")
-            if status == "done" or status.startswith("Failed"):
+            # No run tracked (e.g. server reloaded): end the stream instead of looping forever
+            if status is None:
+                yield f"data: {json.dumps({'status': 'Failed: no active run (server restarted)'})}\n\n"
+                break
+
+            logs = _RETRAIN_LOGS.get(event, [])
+            for line in logs[last_idx:]:
+                yield f"data: {json.dumps({'log': line})}\n\n"
+            last_idx = len(logs)
+
+            # Push every status change (queued -> running -> ...), not just the final one
+            finished = _is_finished(status)
+            if finished or status != last_status:
                 yield f"data: {json.dumps({'status': status})}\n\n"
+                last_status = status
+            if finished:
                 break
             await asyncio.sleep(0.5)
 
@@ -679,7 +721,11 @@ async def upload_flood_event(
             raise HTTPException(422, "Invalid day for the selected month and year.")
 
         safe_event_name = f"{MONTH_ABBR[month - 1]}_{year}"
-        if safe_event_name in FLOOD_EVENTS or safe_event_name in available_events():
+        if (
+            safe_event_name in FLOOD_EVENTS
+            or safe_event_name in (available_events() or {})
+            or safe_event_name in _hidden_events()
+        ):
             raise HTTPException(409, f"Event '{safe_event_name}' already exists.")
 
         flood_map_bytes = await floodMap.read()
@@ -735,6 +781,7 @@ async def upload_flood_event(
             str(local_diff_db),
             str(local_ndfi),
             safe_event_name,
+            date_cls(year, month, day).isoformat(),
         )
 
         return {
@@ -774,7 +821,7 @@ async def predict_point(req: PredictPointRequest):
         x = np.array([[float(req.features[k]) for k in names]], dtype=np.float32)
     else:
         try:
-            raw = sample_raw_features(req.lat, req.lng)
+            raw = sample_raw_features(req.lat, req.lng, req.event)
         except Exception as e:
             raise HTTPException(422, f"Could not sample features at point: {e}")
 
@@ -835,7 +882,7 @@ async def predict_batch(req: PredictBatchRequest):
     special: Dict[int, dict] = {}
     for i, p in enumerate(req.points):
         try:
-            raw = sample_raw_features(p["lat"], p["lng"])
+            raw = sample_raw_features(p["lat"], p["lng"], req.event)
             r, c = pixel_at(p["lat"], p["lng"])
 
             if req.simulation_override:
@@ -920,7 +967,8 @@ def generate_susceptibility(req: GenerateRasterRequest):
     model_id = _resolve(req.event, req.model)
 
     try:
-        raster, breaks, out_proba, out_classes = _build_susceptibility(model_id, req.event)
+        with _RASTER_LOCK:
+            raster, breaks, out_proba, out_classes = _build_susceptibility(model_id, req.event)
     except HTTPException:
         raise
     except Exception as e:
@@ -1012,7 +1060,7 @@ async def download_file(file_type: str):
 async def health_check():
     return {
         "status": "healthy",
-        "models_ready": bool(available_events()),
+        "models_ready": bool(_visible_events()),
     }
 
 @app.get("/api/raster/{event}/{model}")
@@ -1022,9 +1070,29 @@ async def get_raster(event: str, model: str):
         safe_event(event)
     except ValueError as e:
         raise HTTPException(422, str(e))
+
+    # Events still training are not served until their rasters are built
+    if event in _hidden_events() or event in {f"holdout_{h}" for h in _hidden_events()}:
+        raise HTTPException(404, f"Event '{event}' is still training")
+
     path = PHASE3_DIR / event / f"susceptibility_{model_id}.tif"
+
+    # Never rebuild mid-training: models on disk are half-written and would produce garbage
+    if not _RETRAIN_LOCK.locked() and _raster_is_stale(event, model_id):
+        def _rebuild():
+            with _RASTER_LOCK:
+                if _raster_is_stale(event, model_id):   # another request may have built it
+                    _build_susceptibility(model_id, event)
+        try:
+            await run_in_threadpool(_rebuild)
+        except Exception as e:
+            if not path.exists():
+                raise HTTPException(404, f"Raster for {event}/{model_id} could not be generated: {e}")
+            logger.warning(f"Rebuild failed for {event}/{model_id}, serving existing raster: {e}")
+
     if not path.exists():
         raise HTTPException(404, f"Raster for {event}/{model_id} not generated yet")
+
     breaks = _load_breaks(event, model_id)
     return FileResponse(
         path,
@@ -1035,4 +1103,3 @@ async def get_raster(event: str, model: str):
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
-    

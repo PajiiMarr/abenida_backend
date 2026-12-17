@@ -1839,12 +1839,12 @@ class MGWRBenchmarkModel:
 
 
 MODEL_CLASSES = [
-    # GWPCASVMModel,
-    # GWRMGWRModel,
-    # GWPCAMARSModel,
-    # SpatialStackingModel,
+    GWPCASVMModel,
+    GWRMGWRModel,
+    GWPCAMARSModel,
+    SpatialStackingModel,
     GWRMARSSVMPipeline,
-    # MGWRBenchmarkModel,
+    MGWRBenchmarkModel,
 ]
 
 

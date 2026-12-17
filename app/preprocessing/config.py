@@ -174,6 +174,13 @@ ACTIVE_EVENT = "oct_2022"
 # is still readable, but events without a date cannot get an infra/rainfall entry.
 DYNAMIC_EVENTS_FILE = OUTPUT_DIR / "dynamic_events.json"
 
+def _load_dynamic_events():
+    try:
+        for name, meta in json.loads(DYNAMIC_EVENTS_FILE.read_text()).items():
+            FLOOD_EVENTS.setdefault(name, meta)
+    except FileNotFoundError:
+        pass
+
 
 def _read_dynamic_event_dates() -> dict:
     """name -> ISO date string (or None when unknown)."""
@@ -190,12 +197,12 @@ def _read_dynamic_events():
     return list(_read_dynamic_event_dates())
 
 
-def register_dynamic_event(name: str, date: str = None) -> None:
-    """Persist an uploaded event (with its ISO date) so every later run includes it."""
-    events = _read_dynamic_event_dates()
-    if name not in events or (date and not events[name]):
-        events[name] = date or events.get(name)
-        DYNAMIC_EVENTS_FILE.write_text(json.dumps(events, indent=2))
+def register_dynamic_event(name: str, date: str):
+    FLOOD_EVENTS[name] = {"date": date, "name": name}   # match your existing entry shape
+    DYNAMIC_EVENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads(DYNAMIC_EVENTS_FILE.read_text()) if DYNAMIC_EVENTS_FILE.exists() else {}
+    data[name] = FLOOD_EVENTS[name]
+    DYNAMIC_EVENTS_FILE.write_text(json.dumps(data, indent=2))
 
 
 def unregister_dynamic_event(name: str) -> None:
@@ -317,6 +324,8 @@ ENGINEERED_FEATURES = [
     # "log_slope",                # 0.006 — redundant with slope
     # "dist_center_norm",         # 0.074 — TOP-1 but ARTIFACT (sampling bias, no physics); drop
 ]
+
+_load_dynamic_events()  
 
 
 ALL_FEATURES = RAW_FEATURES_TO_EXTRACT + ENGINEERED_FEATURES

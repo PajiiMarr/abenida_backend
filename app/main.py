@@ -426,6 +426,19 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
         _RETRAIN_LOGS[event_name] = ["[System] Starting retraining pipeline..."]
         logger.info(f"Starting retraining for event: {event_name}")
 
+        # Register first, so every subprocess (and later API requests)
+        # knows the event. Must persist to disk; see config.py.
+        try:
+            register_dynamic_event(event_name, event_date)
+            _RETRAIN_LOGS[event_name].append(
+                f"[System] Registered event '{event_name}' ({event_date})"
+            )
+        except Exception as e:
+            logger.error(f"Could not register event {event_name}: {e}")
+            _RETRAIN_STATUS[event_name] = f"Failed: could not register event: {e}"
+            _RETRAIN_LOGS[event_name].append(f"\n[Error] {e}")
+            return
+
         env = {
             **os.environ,
             "DYNAMIC_EVENT_NAME": event_name,
@@ -444,8 +457,9 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
 
         try:
             for step_num, step_cmd in steps:
+                label = step_cmd[1] if step_cmd[0] == "-m" else step_cmd[0]
                 _RETRAIN_LOGS[event_name].append(
-                    f"\n--- Running Step {step_num}/3: {step_cmd[0]} ---"
+                    f"\n--- Running Step {step_num}/3: {label} ---"
                 )
                 process = subprocess.Popen(
                     [sys.executable, *step_cmd],
@@ -456,7 +470,7 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
                     _RETRAIN_LOGS[event_name].append(line.rstrip())
                 process.wait()
                 if process.returncode != 0:
-                    _RETRAIN_STATUS[event_name] = f"Failed at {step_cmd[0]}"
+                    _RETRAIN_STATUS[event_name] = f"Failed at {label}"
                     _RETRAIN_LOGS[event_name].append(
                         f"\n[Error] Step failed with exit code {process.returncode}"
                     )
@@ -464,19 +478,21 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
 
             _RETRAIN_LOGS[event_name].append("\n[System] Regenerating rasters...")
             _RETRAIN_STATUS[event_name] = "Regenerating rasters..."
-            register_dynamic_event(event_name, event_date)
 
             # The whole suite was retrained, so rebuild every event/model
-            avail = available_events() or {}
             failed = []
             for ev in dict.fromkeys([event_name, "overall"]):
                 try:
                     with _RASTER_LOCK:
                         _build_susceptibility(DEFAULT_MODEL, ev)
-                    _RETRAIN_LOGS[event_name].append(f"[System] Raster generated: {ev}/{DEFAULT_MODEL}")
+                    _RETRAIN_LOGS[event_name].append(
+                        f"[System] Raster generated: {ev}/{DEFAULT_MODEL}"
+                    )
                 except Exception as e:
                     failed.append(f"{ev}/{DEFAULT_MODEL}")
-                    _RETRAIN_LOGS[event_name].append(f"[Warn] Raster skipped for {ev}/{DEFAULT_MODEL}: {e}")
+                    _RETRAIN_LOGS[event_name].append(
+                        f"[Warn] Raster skipped for {ev}/{DEFAULT_MODEL}: {e}"
+                    )
 
             _RETRAIN_LOGS[event_name].append(
                 "\n[System] Retraining complete!"
@@ -488,8 +504,7 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
         except Exception as e:
             logger.error(f"Error during retraining: {e}")
             _RETRAIN_STATUS[event_name] = f"Failed: {str(e)}"
-            _RETRAIN_LOGS[event_name].append(f"\n[Error] {str(e)}")
-
+            _RETRAIN_LOGS[event_name].append(f"\n[Error] {e}")
 
 def _dataset_rows() -> int:
     # Row count of full_dataset_engineered.csv (header excluded)
@@ -779,6 +794,7 @@ async def upload_flood_event(
 
         _RETRAIN_STATUS[safe_event_name] = "queued"
         _RETRAIN_LOGS[safe_event_name] = []
+        # register_dynamic_event()
         background_tasks.add_task(
             run_retraining_pipeline,
             str(local_flood_map),

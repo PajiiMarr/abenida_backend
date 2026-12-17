@@ -36,7 +36,7 @@ COPY outputs/phase3 ./outputs/phase3
 
 COPY outputs/phase2 ./outputs/phase2
 
-COPY data/boundaries ./data/boundaries
+COPY data ./data
 
 EXPOSE 8000
 

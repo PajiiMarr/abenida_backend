@@ -84,4 +84,8 @@ outputs/phase3/feature_importance_holdout_jul_2024.png
 outputs/phase3/feature_importance_jul_2024.png
 
 # Phase 3 feature importance visualizations
-outputs/phase3/feature_importance*.png
+outputs/phase3/feature_importance*.pngdatas/**/*.tif
+datas/FOR TRAINING copy/
+.env
+datas/FOR TRAINING/HYDROLOGICAL DATAS/
+datas/FOR TRAINING/TOPOGRAPHIC DATAS/

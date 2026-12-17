@@ -9,11 +9,12 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Override here if you want to swap output dirs at runtime
       - PYTHONUNBUFFERED=1
+      - BASE_DIR=/app/datas/FOR TRAINING
     volumes:
-      # Live-mount outputs so you can retrain without rebuilding
-      - ./outputs/phase3:/app/outputs/phase3:ro
-      - ./outputs/phase2/aligned:/app/outputs/phase2/aligned:ro
-      - ./outputs/phase2/preprocessed:/app/outputs/phase2/preprocessed:ro
+      # Input datasets (copied to the server, not in git)
+      - ./datas:/app/datas:ro
+      - ./data:/app/data
+      # Outputs must be writable so retraining can save results
+      - ./outputs:/app/outputs
     restart: unless-stopped

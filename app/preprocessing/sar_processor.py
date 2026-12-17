@@ -151,6 +151,9 @@ class SARProcessor:
             if flood_path.exists():
                 with rasterio.open(flood_path) as src:
                     event_data['flood_map'] = src.read(1)
+                    # Per-event georeferencing: grids differ between events
+                    event_data['transform'] = src.transform
+                    event_data['crs'] = src.crs
                     self.metadata['crs'] = src.crs.to_string() if src.crs else None
                     self.metadata['transform'] = src.transform
                     self.metadata['bounds'] = src.bounds
@@ -203,6 +206,8 @@ class SARProcessor:
 
             flood_inventory[event] = {
                 'flood_map': flood_map,
+                'transform': event_data['transform'],
+                'crs': event_data['crs'],
                 'flood_pixels': flood_pixels,
                 'total_pixels': total_pixels,
                 'flood_percentage': (flood_pixels / total_pixels) * 100,
@@ -455,8 +460,6 @@ class SARProcessor:
         with rasterio.open(land_mask_path) as src:
             land = ~np.ma.getmaskarray(src.read(1, masked=True))
             dst_transform, dst_crs = src.transform, src.crs
-        src_transform = self.metadata['transform']
-        src_crs = self.metadata['crs']
         logger.info(f"Land mask: {land.sum():,} land pixels of {land.size:,} ({land.mean()*100:.1f}%)")
 
         # Coastal zone: land pixels within coast_buffer_m of the sea (storm-surge influence)
@@ -489,6 +492,7 @@ class SARProcessor:
 
         for event, info in flood_inventory.items():
             raw_flood_map = info['flood_map']
+            src_transform, src_crs = info['transform'], info['crs']
 
             # Resample the SAR flood map onto the aligned grid so (row, col) match the feature rasters
             cover = np.ones(land.shape, dtype=bool)

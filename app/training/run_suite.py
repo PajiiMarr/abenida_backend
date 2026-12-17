@@ -66,7 +66,7 @@ MODEL_CLASSES = [c for c in MODEL_CLASSES if "m5" in str(_model_id(c)).lower()]
 logger.info(f"Filtered MODEL_CLASSES -> {[_model_id(c) for c in MODEL_CLASSES]}")
 
 SPLIT = "spatial"             # "spatial" (block hold-out) or "random"
-TEMPORAL_HOLDOUT = True       # add leave-one-event-out categories (holdout_<event>)
+TEMPORAL_HOLDOUT = False       # add leave-one-event-out categories (holdout_<event>)
 
 RUN_CATEGORIES = None
 EXCLUDE_FEATURES = {"rainfall_mm"}

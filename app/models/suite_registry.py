@@ -28,7 +28,7 @@ MODELS: Dict[str, str] = {
     "m5_gwr_mars_svm_pipeline": "GWR -> MARS -> SVM pipeline",
     "m6_mgwr": "MGWR",  
 }
-DEFAULT_MODEL = "m4_stacking_all"
+DEFAULT_MODEL = "m5_gwr_mars_svm_pipeline"
 
 # Short / legacy names accepted by the API
 _ALIASES = {

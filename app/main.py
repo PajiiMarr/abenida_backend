@@ -469,20 +469,14 @@ def run_retraining_pipeline(new_flood_map_path: str, new_diff_db_path: str,
             # The whole suite was retrained, so rebuild every event/model
             avail = available_events() or {}
             failed = []
-            for ev, models_for_ev in avail.items():
-                for mdl in models_for_ev or [DEFAULT_MODEL]:
-                    try:
-                        with _RASTER_LOCK:
-                            _build_susceptibility(mdl, ev)
-                        _RETRAIN_LOGS[event_name].append(
-                            f"[System] Raster generated: {ev}/{mdl}"
-                        )
-                    except Exception as e:
-                        failed.append(f"{ev}/{mdl}")
-                        logger.warning(f"Could not build susceptibility for {ev}/{mdl}: {e}")
-                        _RETRAIN_LOGS[event_name].append(
-                            f"[Warn] Raster skipped for {ev}/{mdl}: {e}"
-                        )
+            for ev in dict.fromkeys([event_name, "overall"]):
+                try:
+                    with _RASTER_LOCK:
+                        _build_susceptibility(DEFAULT_MODEL, ev)
+                    _RETRAIN_LOGS[event_name].append(f"[System] Raster generated: {ev}/{DEFAULT_MODEL}")
+                except Exception as e:
+                    failed.append(f"{ev}/{DEFAULT_MODEL}")
+                    _RETRAIN_LOGS[event_name].append(f"[Warn] Raster skipped for {ev}/{DEFAULT_MODEL}: {e}")
 
             _RETRAIN_LOGS[event_name].append(
                 "\n[System] Retraining complete!"
@@ -646,6 +640,9 @@ async def stream_retrain_logs(event: str):
             if finished:
                 break
             await asyncio.sleep(0.5)
+            ticks += 1
+            if ticks % 30 == 0:
+                yield ": ping\n\n"
 
     return StreamingResponse(log_generator(), media_type="text/event-stream")
 

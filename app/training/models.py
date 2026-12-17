@@ -1851,18 +1851,13 @@ MODEL_CLASSES = [
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
-def train_model_suite(df: pd.DataFrame,
-                      feature_cols: List[str],
-                      coord_cols=("x", "y"),
-                      label_col: str = "flood_label",
-                      event_col: str = "event",
-                      out_dir="outputs/phase3",
-                      test_size: float = 0.2,
-                      seed: int = 42,
-                      max_spatial_samples: int = 2000,
-                      run_categories: Optional[List[str]] = None,
-                      split: str = "spatial",
-                      temporal_holdout: bool = True) -> pd.DataFrame:
+def train_model_suite(df, feature_cols, coord_cols=("x", "y"),
+                      label_col="flood_label", event_col="event",
+                      out_dir="outputs/phase3", test_size=0.2, seed=42,
+                      max_spatial_samples=2000, run_categories=None,
+                      split="spatial", temporal_holdout=True,
+                      model_classes=None) -> pd.DataFrame:
+    classes = model_classes or MODEL_CLASSES
     """
     df must contain feature_cols, coord_cols (metric CRS, e.g. EPSG:32651),
     label_col (0/1) and event_col with values from config.AVAILABLE_EVENTS.
@@ -1935,7 +1930,7 @@ def train_model_suite(df: pd.DataFrame,
         cat_dir = out_dir / cat
         cat_dir.mkdir(parents=True, exist_ok=True)
 
-        for cls in MODEL_CLASSES:
+        for cls in classes: 
             try:
                 model = cls(random_state=seed, max_spatial_samples=max_spatial_samples)
                 model.fit(ctr, Xtr, ytr)

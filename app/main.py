@@ -18,20 +18,25 @@ def _fetch_climatic_data():
     if not sas:
         return
     base, token = sas.split("?", 1)
-    folder = Path("CLIMATIC DATAS")
-    folder.mkdir(exist_ok=True)
-    files = {
-        "Zamboonga_CHIRPS_Daily_2021_2026.csv": "Zamboonga_CHIRPS_Daily_2021_2026.csv",
-        "Zamboonga_GPM_V07_Daily_2021_2026.csv": "Zamboonga_GPM_V07_Daily_2021_2026.csv",
-        "INFRA-DATA - Flood and Drainage.csv": "INFRA-DATA - Flood and Drainage.csv",
+    root = Path(os.environ.get("BASE_DIR", "datas/FOR TRAINING"))
+    files = {   # local path under BASE_DIR : blob name in container
+        "CLIMATIC DATAS/Zamboonga_CHIRPS_Daily_2021_2026.csv":
+            "CLIMATIC DATAS/Zamboonga_CHIRPS_Daily_2021_2026.csv",
+        "CLIMATIC DATAS/Zamboonga_GPM_V07_Daily_2021_2026.csv":
+            "CLIMATIC DATAS/Zamboonga_GPM_V07_Daily_2021_2026.csv",
+        "INFRA_DATA/INFRA-DATA - Flood and Drainage.csv":
+            "INFRA-DATA - Flood and Drainage.csv",
     }
-    for local_name, blob_name in files.items():
-        dest = folder / local_name
+    for local_rel, blob_name in files.items():
+        dest = root / local_rel
         if dest.exists():
             continue
-        blob = urllib.parse.quote(f"CLIMATIC DATAS/{blob_name}")
-        urllib.request.urlretrieve(f"{base}/{blob}?{token}", dest)
-
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            urllib.request.urlretrieve(
+                f"{base}/{urllib.parse.quote(blob_name)}?{token}", dest)
+        except Exception as e:
+            print(f"[fetch] could not get '{blob_name}': {e}", flush=True)
 
 _fetch_climatic_data()
 import secrets

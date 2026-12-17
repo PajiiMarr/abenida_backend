@@ -37,6 +37,30 @@ OUTSIDE_VALUE = 0.0
 CHUNK_ROWS = 256
 
 
+from scipy.spatial import cKDTree
+from app.preprocessing.config import INFRA_LAYERS
+from app.preprocessing import infra_runtime as _ir
+from app.preprocessing.infra_features import RADIUS_M
+
+def add_infra_rasters(arrays, domain, transform, event):
+    """Fill dist_to_flood_structure_m / flood_structure_count_1km on domain pixels."""
+    h, w = domain.shape
+    rr, cc = np.nonzero(domain)
+    xs, ys = transform * (cc + 0.5, rr + 0.5)
+    q = np.column_stack([xs, ys])
+
+    spec = INFRA_LAYERS["flood_structure"]
+    tree = _ir._get_tree("flood_structure", spec, event)   # check return type, see below
+    d, _ = tree.query(q)
+    n = tree.query_ball_point(q, r=RADIUS_M, return_length=True)
+
+    dist = np.full((h, w), np.nan, np.float32)
+    cnt = np.full((h, w), np.nan, np.float32)
+    dist[rr, cc] = d
+    cnt[rr, cc] = n
+    arrays["dist_to_flood_structure_m"] = dist
+    arrays["flood_structure_count_1km"] = cnt
+
 def load_raw_stack() -> Tuple[Dict[str, np.ndarray], dict, dict]:
     """
     Load every aligned raw raster (nodata -> NaN).
@@ -127,13 +151,10 @@ def _fill_median(arrays: Dict[str, np.ndarray], domain: np.ndarray) -> None:
         logger.info(f"Filled {int(missing.sum()):,} NaN '{name}' pixels with {fill:.4f}")
 
 
-def predict_full_raster(model, feature_names, chunk_rows: int = CHUNK_ROWS) -> Tuple[np.ndarray, dict]:
-    """Run a suite model on every flood-able pixel. Returns (probability_raster, meta)."""
-    raw_arrays, meta, _ = load_raw_stack()
-    if not raw_arrays:
-        raise RuntimeError("No aligned rasters found; run preprocessing first.")
-
+def predict_full_raster(model, feature_names, event, chunk_rows=CHUNK_ROWS):
+    raw_arrays, meta, transform = load_raw_stack()
     land, channel, domain = flood_able_mask(raw_arrays)
+    add_infra_rasters(raw_arrays, domain, transform, event)
     _fill_median(raw_arrays, domain)
 
     h, w = domain.shape

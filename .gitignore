@@ -69,3 +69,12 @@ outputs/phase3/mgwr_model.pkl
 #   outputs/phase2/full_dataset_engineered_standardized.csv
 #   outputs/phase2/feature_names*.json
 # =========================================================
+
+# Evaluation & analysis figures (generated artifacts)
+outputs/phase2/analysis/*.png
+outputs/phase3/evaluation/*.png
+outputs/phase3/feature_importance_*.png
+outputs/phase3/semivariogram_flood_label.png
+
+# Phase 3 - Model Comparison Images
+outputs/phase3/model_comparison_*.png

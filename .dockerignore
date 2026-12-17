@@ -45,3 +45,12 @@ outputs/phase2/aligned/*.ovr
 outputs/phase2/*.tmp
 
 pyGWRx/
+
+# Evaluation & analysis figures (generated artifacts)
+outputs/phase2/analysis/*.png
+outputs/phase3/evaluation/*.png
+outputs/phase3/feature_importance_*.png
+outputs/phase3/semivariogram_flood_label.png
+
+# Phase 3 - Model Comparison Images
+outputs/phase3/model_comparison_*.png

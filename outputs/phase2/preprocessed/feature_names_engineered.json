@@ -30,7 +30,5 @@
   "flow_dist_ratio",
   "rainfall_mm",
   "dist_to_flood_structure_m",
-  "flood_structure_count_1km",
-  "dist_to_road_project_m",
-  "road_project_count_1km"
+  "flood_structure_count_1km"
 ]

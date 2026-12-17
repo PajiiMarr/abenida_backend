@@ -36,6 +36,8 @@ COPY outputs/phase3 ./outputs/phase3
 
 COPY outputs/phase2 ./outputs/phase2
 
+COPY data/boundaries ./data/boundaries
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

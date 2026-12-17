@@ -28,7 +28,9 @@
     "hand_squared",
     "dem_river_ratio",
     "hand_dem_ratio",
-    "flow_dist_ratio"
+    "flow_dist_ratio",
+    "dist_to_flood_structure_m",
+    "flood_structure_count_1km"
   ],
   "coords": [
     "x",

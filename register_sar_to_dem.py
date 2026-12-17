@@ -45,6 +45,11 @@ SAR_EVENTS = {
         'diff_db':   BASE_DIR / "SAR DATAS/JAN_2023/outputs/diff_db.tif",
         'ndfi':      BASE_DIR / "SAR DATAS/JAN_2023/outputs/ndfi.tif",
     },
+    'jul_2024': {
+        'flood_map': BASE_DIR / "SAR DATAS/JAN_2023/outputs/flood_map.tif",
+        'diff_db':   BASE_DIR / "SAR DATAS/JAN_2023/outputs/diff_db.tif",
+        'ndfi':      BASE_DIR / "SAR DATAS/JAN_2023/outputs/ndfi.tif",
+    },
 }
 
 

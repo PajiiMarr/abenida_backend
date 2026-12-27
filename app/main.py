@@ -595,6 +595,7 @@ async def root():
         "version": "3.0.0",
         "endpoints": [
             "/api/status",
+            "/api/dataset",
             "/api/models",
             "/api/metrics",
             "/api/sample_points",
@@ -1165,6 +1166,28 @@ async def download_file(file_type: str):
     if not path.exists():
         raise HTTPException(404, f"File '{file_type}' not on disk")
     return FileResponse(path, filename=path.name, media_type="application/octet-stream")
+
+
+# ---------- Dataset (dashboard "Dataset Size" card) ----------
+def require_user(authorization: str = Header("")):
+    # Signed-in dashboard users only, verified with Supabase
+    token = authorization.removeprefix("Bearer ").strip()
+    if not supabase or not token:
+        raise HTTPException(401, "Sign in required")
+    try:
+        res = supabase.auth.get_user(token)
+    except Exception:
+        raise HTTPException(401, "Invalid or expired session")
+    if not res or not res.user:
+        raise HTTPException(401, "Invalid or expired session")
+
+
+@app.get("/api/dataset", dependencies=[Depends(require_user)])
+def get_dataset():
+    path = OUTPUT_DIR / "full_dataset_engineered.csv"
+    if not path.exists():
+        raise HTTPException(404, "Dataset not found")
+    return FileResponse(path, filename=path.name, media_type="text/csv")
 
 
 @app.get("/health")
